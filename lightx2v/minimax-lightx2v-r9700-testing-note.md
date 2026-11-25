@@ -3,16 +3,18 @@
 > 按阶段写，每一节都给出 5090 的对应数字（5090 见 `minimax-lightx2v-5090-testing-note.md`）。过程底稿和全部数据在 `minimax-lightx2v-r9700-testing-report.md`，发现的问题在 `minimax-lightx2v-r9700-issues.md`（尚未提交到上游）。
 > 机器：8× AMD Radeon AI PRO R9700（gfx1201，32GB，PCIe 5.0，单卡串行），2× EPYC 9334，503GB 内存；ROCm 7.2.4 / torch 2.10.0 / triton 3.6.0 / amd-aiter 0.1.21，镜像 `rocm/pytorch:rocm7.2.4_ubuntu24.04_py3.12_pytorch_release_2.10.0`。LightX2V `e8ddf40`（与 5090 相同），模型 `MiniMaxAI/MiniMax-H3@42ed227e`，34 个权重文件 sha256 与 5090 一致。
 > 用例、种子、`prompts.json` 原样使用。测试日期 2026-11-17 至 11-20。
+> 更新（2026-11-25）：新增「R9700 优化」一节。只改 `rms_type`、`rope_type` 两项配置，四组 P2 快 7.5–9.7%，对 5090 的倍数缩小到 2.65–3.95×，推荐配置随之更新；其余各节保留原始测试结果，只改正了几处说法（见该节）。
 
 ## 总览：R9700 对 5090
 
 | 项 | RTX 5090 | R9700 | 说明 |
 | --- | --- | --- | --- |
-| 注意力 | `sage_attn2`（INT8 QK / FP8 PV） | `aiter_attn`（CK FMHA，BF16） | sage / sgl-kernel / CUTLASS 都是 CUDA 专属 |
-| RMSNorm / RoPE | sgl-kernel / Triton RoPE | `fp32_variance` / `torch_real_rope` | 官方 AMD 示例 |
+| 注意力 | `sage_attn2`（INT8 QK / FP8 PV） | `aiter_attn`（CK FMHA，BF16） | sage / CUTLASS 是 CUDA 专属 |
+| RMSNorm / RoPE | sgl-kernel / Triton RoPE | `fp32_variance` / `torch_real_rope` | 官方 AMD 示例；5090 的两种实现在 ROCm 上其实也能用，优化后改为 `one-pass` / Triton RoPE（见「R9700 优化」） |
 | 29 步 FP8 | `fp8-sgl`（B）、`fp8-f16-accum`（H3，推荐） | `fp8-triton`（B，FP32 累加，与 5090 B 同一份权重） | `fp8-f16-accum` 只有 CUTLASS SM90/SM120 |
 | 四步 FP8（F） | `fp8-f16-accum` DiT + FP8 VAE | `fp8-triton` DiT + BF16 VAE | 同上 |
 | P2 端到端 A / B / E / F | 412.3 / 298.1 / 80.7 / 50.8 s | 1332.6 / 1234.7 / 231.5 / 217.6 s | R9700 慢 2.9–4.3 倍 |
+| P2 端到端，只改配置优化后（11-24） | 同上 | 1207.3 / 1115.1 / 214.2 / 200.5 s | 快 7.5–9.7%，R9700 慢 2.7–3.9 倍（见「R9700 优化」） |
 | FP8 加速（A→B） | 1.38× | 1.08× | R9700 上 FP8 GEMM 只比 BF16 快 1.36× |
 | 能否单卡跑 P3（15 s） | 能（A 1838.7 s，峰值 30.6GB） | 不能（OOM / 崩溃） | 最大：BF16 11.5 s（768×1344）或 15 s（544×960） |
 | 质量（盲评，FP8 对 BF16） | H3 对 A 下降 0.02，F 对 E 上升 0.04 | B 对 A、F 对 E 都下降 0（逐条同分） | 都通过 |
@@ -177,7 +179,7 @@ R9700 评 10 条用例（40 个视频，2026-11-19），5090 评 8 条（03 08 0
 | E | 315.6 s | 32061MiB | 去噪第 1 步 OOM |
 | F | 253.4 s | 31259MiB | 去噪第 1 步 GPU 内存访问错误，进程崩溃（rc=134，int32 溢出） |
 
-P3 的 packed 序列 109222 token。R9700 上 A、B 都在申请 2.19GiB 时 OOM，正好是 109222×5376 的 FP32 张量，推测是 `fp32_variance` RMSNorm / `torch_real_rope` 的非融合 FP32 中间结果，5090 用融合 kernel 所以放得下（没有逐算子确认，`minimax-lightx2v-r9700-issues.md` 第 5 条）。F 的崩溃是 FP8 Triton GEMM 的 int32 地址溢出（M=109222，M×28672 > 2³¹，第 4 条，下面有复现）。
+P3 的 packed 序列 109222 token。R9700 上 A、B 都在申请 2.19GiB 时 OOM，正好是 109222×5376 的 FP32 张量，当时推测是 `fp32_variance` RMSNorm / `torch_real_rope` 的非融合 FP32 中间结果。后来查清真正的瓶颈是 FFN 输入投影的 [109222, 28672] 输出（5.83GiB）：换成融合的 RMSNorm / RoPE 后改为在申请这 5.83GiB 时 OOM，FFN 按 token 分块（要改代码）后 E 能跑通（见「R9700 优化」，`minimax-lightx2v-r9700-issues.md` 第 5、17 条）。F 的崩溃是 FP8 Triton GEMM 的 int32 地址溢出（M=109222，M×28672 > 2³¹，第 4 条，下面有复现）。
 
 ### 最大可跑规格（R9700 独有，单条 L1、种子 42、无预热、每次新进程）
 
@@ -224,10 +226,53 @@ H3 帧数必须是 17n+5。数据 `results/s6p/`、`results/s6q/`，记录 `logs
 - **快速出片：E**（BF16 + 四步 LoRA，block 卸载），P2 231.5 s；**对白或画质为主：A**（BF16 29 步），P2 1332.6 s。
 - 平台算子 `aiter_attn` / `fp32_variance` / `torch_real_rope`；默认显存分配器；`numactl --localalloc` 启动。
 - 最长：768×1344 下 BF16 四步 11.5 s，或 544×960 下 15 s。
+- **2026-11-25 更新**：平台算子换成 `one-pass` / `minimax_h3_triton_rope` 后再快 7.5–9.7%（E 214.2 s、A 1207.3 s），推荐配置以下一节为准。
+
+## R9700 优化：只改配置（2026-11-23 至 11-25）
+
+测试时 RMSNorm / RoPE 按官方 AMD 示例用了 `fp32_variance` / `torch_real_rope`，它们在 H3 上是最慢的实现之一：每个 block 合计约 102 ms，占 E 每步的 11%。换成 LightX2V 里已有的 Triton 实现 `rms_type=one-pass`、`rope_type=minimax_h3_triton_rope`（RoPE 与 5090 相同）后，每个 block 只要 19 ms。只改配置，源码不动。细节和数据见 `minimax-lightx2v-r9700-testing-report.md` 第 10 节。
+
+### P2 速度（测法同阶段 2，每组 9 条，全部成功）
+
+| 组 | 端到端 原 → 优化后 | 变化 | 每步去噪 原 → 优化后 | 整卡显存峰值 原 → 优化后 | 5090 端到端 | R9700 / 5090 原 → 优化后 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A BF16 29 步 | 1332.6 → 1207.3 s | −9.4% | 44.52 → 40.18 s | 22.0 → 20.1GiB | 412.3 s | 3.23× → 2.93× |
+| B `fp8-triton` 29 步 | 1234.7 → 1115.1 s | −9.7% | 41.15 → 36.99 s | 30.6 → 28.7GiB | 298.1 s（fp8-sgl） | 4.14× → 3.74× |
+| E BF16 四步 LoRA | 231.5 → 214.2 s | −7.5% | 47.36 → 43.07 s | 22.3 → 19.8GiB | 80.7 s | 2.87× → 2.65× |
+| F `fp8-triton` 四步 LoRA | 217.6 → 200.5 s | −7.8% | 43.91 → 39.71 s | 31.4 → 24.7GiB | 50.8 / 57.5 s | 4.28 / 3.78× → 3.95 / 3.49× |
+
+- 这次在另一张卡上测（HIP 0，PCI 63，2026-11-24）。在这张卡上用原配置重跑 E、F 校准：卡本身只快约 0.5%，同卡同用例比较 E、F 都快 7.4%。
+- 只有去噪变快，每步省 4.2–4.3 s，与微基准估算的 4.1 s 吻合；视频 VAE 解码（38 s）不变，所以四步组的端到端收益小一些。
+- R9700 现在约为 5090 速度的 25–38%。RoPE 已与 5090 相同，剩下的差距在注意力（5090 用 INT8 / FP8 的 `sage_attn2`）、FP8 GEMM、视频 VAE 解码和硬件。FP8 收益不变（B 比 A 快 1.08×，F 比 E 快 1.07×）。
+- 注意：`one-pass` 把序列长度当作 Triton 的编译期常量，每种新的分辨率或时长第一次请求要多约 10 s 编译（F 的 08、19 号首条请求就是这样）；编译结果缓存在磁盘上，之后不再发生。
+
+### 数值和质量
+
+- 数值：E 换新配置后对原 E 的视频 latent 相对 L2 为 0.23（FP8 的 F 对 E 是 0.57，换种子 1.04），视频 PSNR 25.9，属于无害扰动。
+- 质量自动指标（10 条用例）与原配置同一水平，对白识别全对。人工盲评没有重做。
+
+| 指标（10 条平均；对白 4 条） | A 原 → 优化后 | B 原 → 优化后 | E 原 → 优化后 | F 原 → 优化后 |
+| --- | --- | --- | --- | --- |
+| CLAP 音频-文本 | 0.293 → 0.285 | 0.294 → 0.305 | 0.277 → 0.283 | 0.279 → 0.282 |
+| SQUIM PESQ | 3.21 → 3.25 | 3.07 → 3.05 | 2.17 → 2.11 | 2.14 → 2.46 |
+| SQUIM SI-SDR（dB） | 27.1 → 26.8 | 25.2 → 27.1 | 12.1 → 13.3 | 12.8 → 16.9 |
+
+F 的 4 条对白指标都升高，但只有 1 个种子、4 条对白，不能算作提升；四步组语音弱于 29 步组的结论不变。
+
+### 优化后的推荐
+
+- 平台算子 `aiter_attn` / `one-pass` / `minimax_h3_triton_rope`；默认显存分配器；`numactl --localalloc` 启动。
+- 快速出片 **E**（P2 214.2 s），对白或画质为主 **A**（P2 1207.3 s）；精度仍用 BF16（FP8 只快 7–8%）。
+- 还能再快的几项都要改 LightX2V 代码，这次没有做：FP8 三项修复（在原配置的 F 上约 −3.6%，并能跑更长的视频）、FFN 按 token 分块（P3 能跑）、`one-pass` 的序列长度改为运行时参数（免去重复编译）、四个 RMSNorm 分开选实现（每步约 −0.37 s）。
+
+### 对前文的更正
+
+1. 总览原先说 sgl-kernel RMSNorm 和 Triton RoPE 是 CUDA 专属，不对。装了 aiter 后 `rms_type=sgl-kernel` 在 ROCm 上调用 aiter 的 RMSNorm（实测可用，但比 `one-pass` 慢、误差稍大）；`minimax_h3_triton_rope` 是 Triton kernel。同一个兼容层也提供 `sgl_kernel` 的 FP8 GEMM 接口，`fp8-sgl` 在 ROCm 上没有测过。
+2. 阶段 6 对 P3 OOM 原因的推测已改正：真正的瓶颈是 FFN 输入投影 5.83GiB 的输出。只改配置时 P3 仍然跑不了；FFN 按 token 分块（要改代码）后，E 跑通了 P3：1169.7 s，整卡峰值 30.7GiB（5090 为 315.6 s）。这条视频只确认生成成功，没有做质量评测。
 
 ## 发现的问题
 
-见 `minimax-lightx2v-r9700-issues.md`（13 条，只记录，没有开 issue 或 PR）。最重要的三条：
+见 `minimax-lightx2v-r9700-issues.md`（17 条，只记录，没有开 issue 或 PR）。最重要的三条：
 1. FP8 Triton GEMM 在 M×N > 2³¹ 时 int32 地址溢出，进程崩溃（H3 在 768×1344 下 260 帧起、P3）；与平台无关，CUDA 上用 `fp8-triton` 也会遇到。
 2. `fp8-triton` 的自动调优在 gfx1201 上只有 1 个配置可用，每个新序列长度多占 6–10GiB 显存。
 3. `expandable_segments` 在 ROCm 上不归还显存，连续请求后 OOM；LightX2V 的 `scripts/base/base.sh` 会设置它（`pipeline.py` 里的 `setdefault` 设得太晚，不生效）。
@@ -244,3 +289,4 @@ H3 帧数必须是 17n+5。数据 `results/s6p/`、`results/s6q/`，记录 `logs
 | 音频指标 | `logs/s5/audio_metrics.json`、`logs/s6m/audio_metrics.json`、`logs/s6m/l1_seeds.json` |
 | 长视频 / 最大规格 | `results/s6/`、`results/s6b/`、`results/s6p/`、`results/s6q/`、`results/s6m/` |
 | 诊断 | `logs/validate/`、`results/diag/` |
+| R9700 优化 | `configs/<组>_opt.json`、`tools/run_opt_r9700.sh`、`logs/validate/norm_rope_probe.json`、`logs/x5/compare_tensors_P2.json`、`results/s2cal/`、`logs/s2opt/summary_P2.json`、`logs/s5opt/audio_metrics.json` |
