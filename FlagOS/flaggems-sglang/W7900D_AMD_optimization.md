@@ -395,7 +395,7 @@ rocprof 这条路走不通：这台机器上 GL2C（L2）计数器全部返回 0
 | 算力型（比值仅作参考） | `grouped_gemm`、`chunk_kda_scaled_dot_kkt`、`kda_prologue`、`kda_gate_chunk_cumsum`、`step_a_q`、`step_a_v`、`step_b_q`、`step_b_v` | 0.41–2.35 | 主机侧 ≤8%；`chunk_kda_scaled_dot_kkt` 大 shape 比值最高（~2.35），未发现 scratch 超门槛或主机同步类硬伤，暂不进第三批 |
 | 未实现 | `silu_and_mul_routed` | — | 仅有 reference + 单测（15 skipped） |
 
-结论：这批**没有**新的「耗时÷拷贝 ≥1.5 且病因明确」的访存型目标；第三批待做的仍是原来的 `chunked_sgmv_shrink`、`recompute_w_u`。原始逐 shape 结果在 `/tmp/survey_batch10_results.jsonl`。
+结论：这批**没有**新的「耗时÷拷贝 ≥1.5 且病因明确」的访存型目标；第三批待做的仍是原来的 `chunked_sgmv_shrink`、`recompute_w_u`。
 
 ### SGLang 接入正确性（2026-11-10）
 
@@ -449,8 +449,6 @@ A 机的 SGLang 对比（`/target/flag-plugin-test/logs/flaggems_sglang/算子�
 - 整合版 `fused_moe`（通用实现，自带 gate/up、down、combine 三个 kernel，不经过 `fused_moe_gemm`）没改：相对 SGLang 在 M≥8 为 0.16–0.94×（M=4096 为 0.16×）。
 
 正确性：4 个算子的单测在 rdna3 和 `ARCH=none` 下各 21 个通过；extend 的 d=192/256 对照 reference 153 次（group 1–8、变长、强制两种 tile）全过；`tiny_n_gemm` 19 个形状 × 12 种 M（含非 2 的幂的 M 和 K、fp32 输出）对照 fp32 matmul 全过；MoE 的两种写回逐位相同。extend 与 SGLang 的输出差 1 个 bf16 ulp（老路径恰好与 SGLang 的计算顺序一致，所以是 0）。
-
-数据和脚本在 `perf_sglang_slow/`：同次对比 `cmp2_rows.json`（`cmp_run.sh` 跑、`cmp_assemble2.py` 汇总）、官方 benchmark `official_rows.json`、`tiny_n_gemm` 配置网格 `tng_eval.json` 与规则拟合 `tng_rule_fit.py`、extend 的 tile 扫测 `extend_eval.log` 与 `extend_rule_fit.py`、PR 描述 `pr_body.md`。逐形状的表另做成了 Cursor canvas（`~/.cursor/projects/target/canvases/rdna3-perf-speedups.canvas.tsx`）。
 
 ### 收尾第三轮分批：#390 与 #391（2026-11-17）
 
@@ -514,8 +512,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 
 正确性：1000 个用例全过，其中 `per_group_transpose` 390 例、`ltx2_split_rotary` 54 例、`embedding_lora_a` 8 例、`apply_token_bitmask` 30 例与 master 逐位一致，`fused_softmax_pool` 420 例、`dsv3_fused_a_gemm` 98 例对照 float64 参考值、误差不大于 master；6 个算子的单测在 rdna3 和 `ARCH=none` 下各 33 个通过；CI 的代码风格和 CLA 通过。上游 master 在 11-13 前移到 `3503012`（#370 只改 `conf/operators.yaml`），与本 PR 不冲突。
 
-数据和脚本在 `perf_batch3_4/`：`batch3/` 是 #390 的 benchmark 脚本、官方日志、配置扫描与正确性脚本和 PR 描述；`batch4/` 是 #391 的摸底（`b4_survey.py`、`b4_survey2.json`）、正确性（`b4_check.py`）、额外形状（`b4_extra.py`、`pr391_extra_shapes.json`）、三方对比（`b4_vs_sglang.py`、`pr391_vs_sglang.json`，SGLang 原版 kernel 在 `sglang_kernels/`）、官方日志（`official_logs/`）、各算子的配置扫描（`probes/`、`b4_pgt_sweep.json`、`b4_emb_probe3.json`）和 PR 描述。逐形状的三方对比另做成了 Cursor canvas（`~/.cursor/projects/target/canvases/rdna3-batch4-speedups.canvas.tsx`）。
-
 ### SGLang 路径：#393 与 #394（2026-11-18）
 
 「当前优先顺序」第 4 项里的 MoE 融合和 GDN decode，加上「待办总览」第三组里 decode 算子在 `q` 不连续时的问题，分两个 PR 提给上游：decode 带 stride 的 `q` 和 GDN decode 的启动规则合成 [#393](https://github.com/flagos-ai/FlagGems-sglang/pull/393)，rdna3 版 `fused_moe` 单独为 [#394](https://github.com/flagos-ai/FlagGems-sglang/pull/394)。都只改 `_amd/rdna3/ops/`，不改 API、共享单测和 reference。两个 PR 基于上游 master `567d379`（#371、#390、#391 已于 11-17 合入）；性能是对 `3503012` 测的，两者之间这两个 PR 涉及的文件（generic 实现、rdna3 文件、单测、benchmark、reference、后端注册）blob 完全相同，`conf/operators.yaml` 的改动不涉及这几个算子、运行时也不读它，所以数据照用。口径同前：官方 benchmark（comprehensive、kernel 模式）与 master 交替 3 轮取中位数，额外形状用 `do_bench` 在同一进程内测；环境同前，只用 0–3 号卡。提交作者改用 `whatghost <zdlnlhmj@126.com>`。两个 PR 都已于 11-18 合入（#393 为 `6c11254`，#394 为 `87e9acc`）。
@@ -564,9 +560,7 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 
 正确性：105 例对照 float32 参考（单测容差；bf16 / fp16、SiLU / GELU、`routed_scaling_factor` 1 / 2.5、一半专家没有 token、8–256 个专家、top-2 到 top-8、hidden 128–2048、中间维 80–1408、1–513 个 token），平均误差相对 master 的中位数为 0.98×；2048–8192 token 的 12 例对照逐专家计算的 float32 参考，最大误差和平均误差都与 master 相同；单测在 rdna3 和 `ARCH=none` 下都通过。仓库自带的参考实现按 pair 收集专家权重，官方层 T=2048 时单次要 44 GiB，所以大 T 改用逐专家参考。
 
-剩余空间（11-18 复核后更正）：起初拿 T=1 的 359 µs（读 138 MB，约 385 GB/s）去比 1 GiB 拷贝的 683 GB/s，以为只有拷贝速度的 56%、小 batch 解码还有约 1.8 倍空间，这是口径不一致造成的误判。`do_bench`（官方 benchmark 同样）每次计时前往 256 MB 缓冲区写零来清缓存，留下最多约 96 MB 的脏数据在下一个 kernel 运行时写回显存、与之抢带宽，百 MB 级的访存型 kernel 只剩约一半带宽。改成读清缓存（不留脏数据）后，官方层 T=1 整体 209 µs、读权重 664 GB/s，是纯读（697–723 GB/s）的 92–95%；小专家层 T=1 为 34.6 µs，接近两次启动的下限（空 kernel 11.4 µs），T=2–8 离上限约 15–25%。按 slot 拆分 down、gate/up 改按列优先都试过，没有收益。master 与 PR 在官方 benchmark 里受同样的影响，相对加速比不变。数据见 `perf_batch5/moe_decode/`。
-
-数据和脚本在 `perf_batch5/`：`pr393/` 是 decode 的探查和 2164 例正确性脚本（`n1_*`）、带 stride 的 `q` 的对比表（`n1_strided_table.*`）、GDN 的摸底、规则扫描和逐位检查（`n2_gdn_*`）、官方 benchmark 脚本与日志（`bench_n1.sh`、`official_logs/`）和 PR 描述；`pr394/` 是正确性（`n3_moe_check*.py`）、精度诊断（`n3_moe_acc*.py`、`n3_moe_diag.py`）、配置扫描（`n3_pair_sweep*`、`n3_grp_*`、`n3_large_sweep*`）、三方对比（`n3_three_way*`，SGLang 的独立 kernel 在 `sglang_kernels/sgl_moe.py`）、bf16 方案的容差检查（`n3_bf16_tol.py`）、官方 benchmark 脚本与日志和 PR 描述。
+剩余空间（11-18 复核后更正）：起初拿 T=1 的 359 µs（读 138 MB，约 385 GB/s）去比 1 GiB 拷贝的 683 GB/s，以为只有拷贝速度的 56%、小 batch 解码还有约 1.8 倍空间，这是口径不一致造成的误判。`do_bench`（官方 benchmark 同样）每次计时前往 256 MB 缓冲区写零来清缓存，留下最多约 96 MB 的脏数据在下一个 kernel 运行时写回显存、与之抢带宽，百 MB 级的访存型 kernel 只剩约一半带宽。改成读清缓存（不留脏数据）后，官方层 T=1 整体 209 µs、读权重 664 GB/s，是纯读（697–723 GB/s）的 92–95%；小专家层 T=1 为 34.6 µs，接近两次启动的下限（空 kernel 11.4 µs），T=2–8 离上限约 15–25%。按 slot 拆分 down、gate/up 改按列优先都试过，没有收益。master 与 PR 在官方 benchmark 里受同样的影响，相对加速比不变。
 
 ### 新算子摸底：39 个（2026-11-18）
 
@@ -595,7 +589,7 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - 199 个官方 benchmark 中有 33 个跑不起来（batch11 的 16 个和 batch12 的 17 个）：它们的 `_input_fn` 产出 dict，而 harness 的 `unpack_to_args_kwargs` 直接遍历输入、遇到 dict 只拿到键，调用算子时没有任何参数（`TypeError: ... missing ... required positional arguments`）。harness 自 `3503012` 起没有改动，batch11 合入（11-12）后就是坏的；修复只要在 harness 里把 dict 当关键字参数。摸底脚本自己按这个方式解包，数据仍是官方输入。
 - `awq_dequantize`、`quant_store_kv_mxfp8` 的 `MORE_SHAPES` 是 3 元组，而 `_input_fn` 只解包 2 个值，comprehensive 级别会再报错。
 
-后续的 FP8 GEMM 和三个小项见下一节。数据和脚本在 `perf_batch5/survey/`（`s5_survey.py`、各组 json / log、`unit_tests/`）。
+后续的 FP8 GEMM 和三个小项见下一节。
 
 ### FP8 GEMM 与三个小项（2026-11-19）
 
@@ -620,15 +614,13 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 
 **`mla_kv_pack_quantize_fp8`**：256 个 token 起，fp8 码每 4 个打包成一次 32 位写出，同一 token 的所有头共用一个程序（最多 8192 lanes、16 warps）；更少的 token 与 master 走同一个 kernel。16 个头时 512 / 4096 个 token 1.16× / 1.19×，(256, 8) 1.05×，其余持平；46 例与 master 逐字节一致。
 
-**`triton_sparse_mla_fwd`：三种做法都没有收益，放弃。** 方案 B（softmax 与乘 V 合成在线 softmax、token 少时按 k 切分）只有 (1, 2048) 1.32×，其余 0.96–1.07×：原以为 V 被重复读了 8 次，实际字节数不变；两步都受 gather bf16 行的带宽限制（每个 token 只有 16 个头共用选中的行）。直接读 fp8 池、在寄存器里解码：0.47–1.08×，gfx1100 没有 fp8 转换指令，池里每行平均被约 32 个 token 选中、要解码约 32 次。完全融合：先要解决寄存器溢出（每个 warp 都要存整个 q；静态展开的分块循环会被提到 key 循环外），不溢出后最好也只有 0.74–1.07×，程序内串行、延迟藏不住。详见 `perf_batch5/minor_ops/sparse_mla/results.md`。
+**`triton_sparse_mla_fwd`：三种做法都没有收益，放弃。** 方案 B（softmax 与乘 V 合成在线 softmax、token 少时按 k 切分）只有 (1, 2048) 1.32×，其余 0.96–1.07×：原以为 V 被重复读了 8 次，实际字节数不变；两步都受 gather bf16 行的带宽限制（每个 token 只有 16 个头共用选中的行）。直接读 fp8 池、在寄存器里解码：0.47–1.08×，gfx1100 没有 fp8 转换指令，池里每行平均被约 32 个 token 选中、要解码约 32 次。完全融合：先要解决寄存器溢出（每个 warp 都要存整个 q；静态展开的分块循环会被提到 key 循环外），不溢出后最好也只有 0.74–1.07×，程序内串行、延迟藏不住。
 
 方法上的几条：
 
 - 测前测后都要确认卡空闲：方案 B 第一次扫描时 GPU 0 上有别人的进程，通用实现被拖慢 2–3 倍，差点当成收益。
 - `do_bench` 每次计时前清缓存（往 256 MB 写零，约 350 µs），这段时间里 CPU 早已把被测函数的所有启动排进队列，所以测到的是 GPU 时间、不含 Python 侧的启动开销；小形状 9–20 µs 的耗时主要是 GPU 侧的启动延迟。
 - 扫配置时编译是瓶颈：大分块、fp32 的配置编译和运行都慢，先缩小配置空间，再把形状分到几张卡上跑（每个进程绑不同的 CPU 核）。
-
-数据和脚本在 `perf_batch5/`：`fp8_gemm/` 是原型（`n5_gemm_probe2.py`）、两个算子的检查 / 性能 / 配置脚本和日志（`n6_*`）、PR 描述（`pr_body_f8.md`、`pr_tables_f8.md`）和 rdna3 源码（`src/`，与 #415 相同）；`minor_ops/` 下是 `awq/`（`n9_*`：检查、性能、配置扫描及日志，bf16 舍入测试）、`mla_pack/`（`n7_*`）、`sparse_mla/`（三种做法的原型、扫描脚本和 `results.md`），以及 PR 描述（`pr_body_minor.md`）和 rdna3 源码（`src/`，与 #416 相同）。
 
 ### 新算子摸底：15 个（2026-11-20）
 
@@ -652,7 +644,7 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 | `qwen4_hc_inject_combine` | 16384 行 4643 µs | 3.3–3.9（1024 行起） | 未细查；64 行以内已到启动下限，只有 prefill 受益 |
 | `qwen4_hc_gate_reduce` | 16384 行 2726 µs | 2.0–2.3（1024 行起） | 同上 |
 
-当时暂不动代码，判断前两个收益最大（11-23 这 6 个都已做完，见下一节）：`qsa_sparse_paged_attention` 总是按 key 切分（没有 workspace 时自己分配）并按 gfx1100 调分块，预计 5–15 倍；`qwen4_qsa_topk` 改成一个 Triton kernel（值和下标打包成 64 位键排序，Triton 3.6 有 `tl.sort` / `tl.topk`），预计约 10 倍，并列值的顺序要与参考实现一致。数据和脚本在 `perf_batch6/survey/`（`s6_survey.py`、`s6_survey.json` / `.log`、`s6_ut.sh`、`s6_ut.summary`、`unit_tests/`）。
+当时暂不动代码，判断前两个收益最大（11-23 这 6 个都已做完，见下一节）：`qsa_sparse_paged_attention` 总是按 key 切分（没有 workspace 时自己分配）并按 gfx1100 调分块，预计 5–15 倍；`qwen4_qsa_topk` 改成一个 Triton kernel（值和下标打包成 64 位键排序，Triton 3.6 有 `tl.sort` / `tl.topk`），预计约 10 倍，并列值的顺序要与参考实现一致。
 
 ### Qwen3.8 新算子：#421（2026-11-23）
 
@@ -677,8 +669,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - 测量纪律：有一次没等确认空闲就在 GPU 3 上跑了约 12 秒 profile（当时有别人的进程），之后每次先确认 0–3 号卡空闲；`idle_gpus.sh` 的输出在 stderr，判断时要 `2>&1`。
 - 环境：`git fetch` 走 HTTPS 时 TLS 报错（GnuTLS recv error -110），工作树改用 GitHub API 下载源码包建立（本地提交"upstream 2667764"作基线），推送仍用 git-data API 脚本。
 
-数据和脚本在 `perf_batch6/qwen38/`：A 的扫描（`a_sweep.py`、`a_rule.py` 及日志）和正确性、计时（`a_check.py`、`a_check_final.log`）；B（`b_check.py`、`b_route.py`、`b_one.py`、`b_rank.py`、`b_warps.py`）；C（`c1_check.py`、`c1_sweep.py`、`c2_check.py`、`c2_blocks.py`、`c2_reset.py`、`c2_prof.py`、`c_prof.py`）；D（`d_check.py`）；官方 benchmark 脚本（`bench_a.sh`、`bench_a2.sh`、`bench_a_parse.py`）和日志（`official_logs/round1/` 是 6 个算子第一次的 3 轮，`round2/` 是改规则后的 `ple_prefill_short_conv_` 和 `qwen4_hc_inject_combine`）；PR 描述 `pr_body_qwen38.md`。
-
 ### 新算子摸底：batch13 的 17 个（2026-11-23）
 
 范围：上游 [#418](https://github.com/flagos-ai/FlagGems-sglang/pull/418)（11-21 合入，master 到 `2667764`）补齐参考实现、单测和 benchmark 的 17 个 batch13 算子，Triton 实现来自竞赛 PR（#398–#413、#417、#419）。都没有 rdna3 版本；其中 4 个有 `_amd/ops/` 版本（`dsv3_router_gemm`、`fused_qk_complex_rope`、`gemma4_fused_routing`、`silu_and_mul_masked_post_quant`），其余走通用实现。
@@ -696,8 +686,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 |---|---|---:|---|
 | `dsv3_router_gemm` | 1–4 个 token 39–81 µs，8 / 16 个 token 22–45 µs | 1.25–4.83 | AMD 版每个 (token, 专家) 一个程序，1–4 个 token 时只用 1 个 warp，权重按 token 重复读 |
 | `fused_recurrent_kda` | (64, 64)、(32, 128) 约 1110 µs | 3.4–5.2 | 两个 kernel：q / k / decay 的预处理（fp64）和逐 token 递推；profile 看递推占主要部分（后来分 kernel 计时，预处理占 23–31%，见下一节） |
-
-数据和脚本在 `perf_batch7/survey/`（`s7_survey.py`、`s7_survey.json` / `.log`、`s7_ops.txt`、`s7_ut.sh`、`s7_ut.summary`、`unit_tests/`）。
 
 ### batch13：`dsv3_router_gemm` 与 `fused_recurrent_kda`：#425（2026-11-25）
 
@@ -719,8 +707,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - **AMD 标量 kernel 的 warp 数有坑**：同一个 kernel 在个别 (token 数, 专家数, warp 数) 上稳定地多出约 10 µs（如 (3, 256) 8 warps 34 µs，邻近配置约 20 µs；(2, 384) 2 / 8 warps 31–39 µs），3 轮、5 轮交替测都复现，原因没查。所以 4 个 token 以内用 GEMV（各形状都平稳），8 warps 只用在 5–8 个 token（实测没有坑）。
 - **剩余空间（没做）**：router 9–16 个 token 把求和 kernel 合进去约省 4 µs（约 1.2×），要跨程序的到达计数和内存栅栏，还要保证多 stream、CUDA graph 下安全；KDA 不开 L2 norm 时让递推直接读 bf16 的 q / k、`_prepare` 只算 decay，再换一个便宜且与 fp64 exp 结果一致的 exp（可穷举 2^32 个输入验证），预估约 10%，只做前半不够，省下的访存会被递推多出的指令抵消；递推再往下要把一行放进少数几个线程，普通 Triton 控制不了寄存器布局（要用 Gluon 之类）。
 - **测量**：11-24 下午 GPU 0–3 被别的容器占用约 20 分钟（每张 19–45 GB），等空闲后才测；这段时间用 `triton.compile` 指定 gfx1100 目标做只编译、不运行的指令分析，不占卡。
-
-数据和脚本在 `perf_batch7/router_kda/`：router 的检查、扫描和计时（`r_check.py`、`r_sweep.log`）、下限与候选方案（`opt_router_gpu.py`、`opt_router_gpu_lib.py`、`opt_router_warps.py`、`opt_router_cand.py`、`opt_router_mid.py` 及输出）、最终计时（`final_router.py`、`final_router_out.txt`）；KDA 的检查和扫描（`k_check.py`、`k_sweep.log`、`k_prof.py`、`k_bits.py`、`k_dbg.py`）、两个问题的复现（`k_explain.py`、`k_explain2.py` 及输出）、指令分析（`k_asm.py`、`k_compile.py`）、`_prepare` 实验（`prep_lib.py`、`opt_prep.py`、`opt_prep_grid.py`、`prep_threshold.py` 及输出）、其他尝试（`opt_kda_gpu.py`、`opt_unroll.py` 及输出）、最终检查和计时（`final_kda.py`、`final_kda_out2.txt`）；单测输出 `final_ut_out2.txt`；PR 描述 `pr_body_b13.md`；rdna3 源码 `src/`（与 #425 相同）。
 
 ### 算力型三个：#428（2026-11-26）
 
@@ -754,8 +740,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - **测量**：主机负载约 135（128 线程，别的容器），热启动数字抖动大，最终计时改成 5 轮 × 50 次取中位数；走通用路径的小形状热启动 0.94–0.97× 是多一层 Python 调用加抖动，冷启动 1.00×。
 - **操作失误**：一次在官方 harness 运行期间分四次编辑了 `grouped_gemm.py`（去掉恒为 True 的 `N_FAST` 参数），生成的 kernel 不变、那一轮正常通过；以后改文件前先确认没有任务在读这个目录。
 
-数据和脚本在 `perf_batch7/compute/`：算力型摸底（`c_survey.py`、`c_survey.json` / `.log`、`c_survey2.log`）；kkt 的检查、计时和寄存器（`kkt_check.py`、`kkt_check_final_out.txt`、`kkt_time.py`、`kkt_warps.py`、`kkt_var_*.py`（逐项去掉一个改动的变体）、`kkt_regs.py`、`kkt_regs_out.txt`）；`grouped_gemm` 的检查（`gg_check.py`，`gg_check_out.txt` 到 `gg_check5_out.txt` 是各轮输出）、扫描和规则（`gg_sweep.py`、`gg_order.py`、`gg_grid.py`、`gg_grid_*.json` / `_out.txt`、`gg_rule.py`、`gg_rule_search.py`、`gg_per32.py`、`gg_per32_*.txt`）；absorbed 的扫描、窗口和检查（`ab_sweep.py`、`ab_window.py`、`ab_overhead.py`、`ab_check2.py` 及输出）；不溢出配置的筛选（`prune_regs.py`、`.json`、`.log`）；最终计时（`final_b14.py`、`final_kkt2_out.txt`、`final_gg5_out.txt`、`final_ab4_out.txt`）；官方 harness 脚本（`b14_harness.sh`、`b14_final4.sh`、`parse_bench.py`）和日志（`official_logs/round1/` 是 kkt 和 `grouped_gemm` 第一次的 3 轮，`round2/` 是 `grouped_gemm` 改用 16 行 tile 后，`round3/` 是最终规则）；PR 描述 `pr_body_b14.md`；rdna3 源码 `src/`（与 #428 相同）。
-
 ### 上游跟进：#426 回归与 #430 摸底（2026-11-30）
 
 上游 master 从 `010bd92` 到 `738aced`（11-30）合入 13 个提交，和 W7900 有关的：#428（上一节，11-26 合入）；[#426](https://github.com/flagos-ai/FlagGems-sglang/pull/426)（gfx1201 的 GDN 长 prefill：`_amd` 的 `ARCH_MAP` 加 `gfx1201 → rdna4`，新增 rdna4 后端，并改了通用的 `chunk_gated_delta_rule_fwd`）；[#430](https://github.com/flagos-ai/FlagGems-sglang/pull/430)（新增 `kpool_assemble_softmax_rotate_write_cache`，只有通用、Hygon、Ascend 版本）；#429（单测和 benchmark 的随机数改用 `create_generator`）。`git fetch` 仍然超时，工作树用 GitHub API 下载 `738aced` 源码包建立。
@@ -775,8 +759,6 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - 不做的原因：按吸收算子的办法（constexpr 元组加 `.run(warmup=False)`），CPU 侧能压到 15 µs 左右，但官方 benchmark 测的是 kernel 时间，看不到；GPU 侧最多每次省 10–20 µs；W7900 上跑的 Qwen3.6 用不到这个算子。
 
 **SGLang 正确性修复需要 rebase。** fork 的 `fix/sglang-integration-batch1`（4 个算子，基于 `5c2ed0f`）打到 `738aced` 上，14 个文件中 12 个能干净应用。冲突的是 `chunk_gated_delta_rule_fwd.py`（上游自 `5c2ed0f` 改了 59 行，即 #426 的系数路径）和它的单测（54 行：`create_generator`，加一个 gfx1201 用例）。rdna4 后端直接从通用模块导入 `_chunk_gated_delta_rule_fwd` 并传 `prepare_qk_factors`，rebase 时要保留这个接口和 kernel 的 `FACTOR_NORM` 路径；这里只能在 gfx1100 上验证，gfx1201 测不了。
-
-数据和脚本在 `perf_batch7/upstream_1130/`：GDN 回归（`gdn_reg.py`、`gdn_reg_out.txt`）；新算子摸底（`kp_survey.py`、`kp_survey_out.txt`）和主机侧拆分（`kp_host.py`、`kp_host_out.txt`）；单测与官方 harness 输出（`m738_ut_out.txt`、`kp_harness_out.txt`，运行脚本 `m738_run.sh`）；正确性修复的 `git apply --check` 结果（`sglang_fix_apply_check.txt`）。
 
 ## 怎么判断
 

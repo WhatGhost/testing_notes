@@ -1,4 +1,0 @@
-== rdna3
-22 passed in 2.13s
-== none
-22 passed in 1.89s
