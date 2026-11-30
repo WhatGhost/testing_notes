@@ -2,7 +2,7 @@
 
 本目录 RTX 4090、W7900D、R9700 的测试都基于 flagos-ai/FlagGems-sglang 的 b7a575a，当时仓库注册了 56 个算子。到 9580d88 新增了 32 个（2026-10-21 记录），到 2aaa9b0 又新增 36 个（2026-10-29 记录），到 7e9943f 再新增 17 个（2026-11-02 记录），到 dcb71aa 又新增 6 个（2026-11-05 记录），到 1bb7755 再新增 16 个实现（2026-11-10 记录），到 5c2ed0f 再新增 18 个实现（2026-11-13 记录，含此前只有 reference/单测的 `silu_and_mul_routed`），到 567d379 再新增 17 个实现（batch12，2026-11-18 记录），到 b85b585 再新增 15 个（#395，2026-11-20 记录），到 2667764 再新增 17 个（batch13，#418，2026-11-23 记录），`ops/` 共 230 个，其间没有删除或改名的算子。各段分开记录，这份清单记录的是还没有在各张卡上测完的算子，某个算子在所有卡上都测过之后就可以从这里去掉。
 
-## 测试覆盖（2026-11-26）
+## 测试覆盖（2026-11-30）
 
 | | RTX 4090 | W7900D | R9700 |
 |---|---|---|---|
@@ -18,7 +18,7 @@
 | 第九段新增 17 个 | 未测 | 已摸底（单测 + 计时） | 未测 |
 
 - 三张卡的报告（`RTX4090_report.md`、`W7900D_report.md`、`R9700_report.md`）都停在 b7a575a 的 56 个算子，这些新增算子**在 RTX 4090 和 R9700 上一个都没有测过**，所以目前没有可以从这份清单里去掉的算子。
-- W7900D 上前三段的 85 个全部测了耗时，也都跑了单测。第三段的 17 个原来没有参考实现和单测，后来由 batch9（[#270](https://github.com/flagos-ai/FlagGems-sglang/pull/270)）补上，单测全部通过。第一段的 `residual_gate_add` 与 `silu_and_mul_masked` 等正确性修复已合入 [#289](https://github.com/flagos-ai/FlagGems-sglang/pull/289) / [#290](https://github.com/flagos-ai/FlagGems-sglang/pull/290)。第四段的 6 个单测全部通过，其中 `fused_moe`、`fused_recurrent_gated_delta_rule_packed_decode` 已随 #394 / #393 优化，其余 4 个在 2026-11-18 计时摸底。第五段 16 个单测 161 passed，并已按第三轮口径计时摸底。第六段 18 个（batch11）和第七段 17 个（batch12）在 2026-11-18 摸底：单测全部通过（FP8 类也能在 gfx1100 上运行），大多已接近拷贝速度。第八段 15 个（#395）在 2026-11-20 摸底：单测全部通过，8 个接近拷贝或只有小形状，6 个有空间，这 6 个已做 rdna3 版（#421，11-24 合入）。第九段 17 个（batch13）在 2026-11-23 摸底：单测全部通过，11 个接近拷贝或只有小形状，4 个边缘，2 个有空间，这 2 个已做 rdna3 版（#425，11-25 合入）。算力型的 `chunk_kda_scaled_dot_kkt`、`grouped_gemm`（第五段）和 `absorbed_bmm_concat_cast_q_fp8`（第七段）在 2026-11-26 做了 rdna3 版（#428，在审）。
+- W7900D 上前三段的 85 个全部测了耗时，也都跑了单测。第三段的 17 个原来没有参考实现和单测，后来由 batch9（[#270](https://github.com/flagos-ai/FlagGems-sglang/pull/270)）补上，单测全部通过。第一段的 `residual_gate_add` 与 `silu_and_mul_masked` 等正确性修复已合入 [#289](https://github.com/flagos-ai/FlagGems-sglang/pull/289) / [#290](https://github.com/flagos-ai/FlagGems-sglang/pull/290)。第四段的 6 个单测全部通过，其中 `fused_moe`、`fused_recurrent_gated_delta_rule_packed_decode` 已随 #394 / #393 优化，其余 4 个在 2026-11-18 计时摸底。第五段 16 个单测 161 passed，并已按第三轮口径计时摸底。第六段 18 个（batch11）和第七段 17 个（batch12）在 2026-11-18 摸底：单测全部通过（FP8 类也能在 gfx1100 上运行），大多已接近拷贝速度。第八段 15 个（#395）在 2026-11-20 摸底：单测全部通过，8 个接近拷贝或只有小形状，6 个有空间，这 6 个已做 rdna3 版（#421，11-24 合入）。第九段 17 个（batch13）在 2026-11-23 摸底：单测全部通过，11 个接近拷贝或只有小形状，4 个边缘，2 个有空间，这 2 个已做 rdna3 版（#425，11-25 合入）。算力型的 `chunk_kda_scaled_dot_kkt`、`grouped_gemm`（第五段）和 `absorbed_bmm_concat_cast_q_fp8`（第七段）在 2026-11-26 做了 rdna3 版（#428，11-26 合入）。第十段 1 个（#430）在 2026-11-30 摸底：单测通过，不做。
 - W7900D 上做的是摸底，不是三份报告那种正式测试：用的是 benchmark 自己的形状和 `do_bench`，没有跑官方 benchmark 的全量形状，也没有做多轮稳定性复测。要把某一段标成「已测」并从清单里去掉，应当按三份报告的口径重跑。
 - 逐算子数据和在 W7900D 上的优化分批见 `W7900D_AMD_optimization.md` 的「第三轮」「batch10 摸底」「SGLang 接入正确性」。
 
@@ -339,7 +339,7 @@
 
 ### 状态
 
-W7900D 上单测 161 passed；按第三轮口径摸底后：**6 个已接近拷贝、2 个只有小形状、8 个算力型**（详见 `W7900D_AMD_optimization.md`「batch10 摸底」）。没有新的「≥1.5× 且病因明确」访存型优化目标。RTX 4090 / R9700 未测。11-26：算力型里的 `chunk_kda_scaled_dot_kkt`、`grouped_gemm` 已做 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（在审），官方 benchmark 相对 master：`chunk_kda_scaled_dot_kkt` 1024 / 4096 token 3.01× / 2.94×（64 / 256 token 走通用实现），`grouped_gemm` m ≥ 1024 的四个形状 1.25–1.45×（m = 128 走通用实现）；见 `W7900D_AMD_optimization.md`「算力型三个：#428（2026-11-26）」。
+W7900D 上单测 161 passed；按第三轮口径摸底后：**6 个已接近拷贝、2 个只有小形状、8 个算力型**（详见 `W7900D_AMD_optimization.md`「batch10 摸底」）。没有新的「≥1.5× 且病因明确」访存型优化目标。RTX 4090 / R9700 未测。11-26：算力型里的 `chunk_kda_scaled_dot_kkt`、`grouped_gemm` 已做 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 合入），官方 benchmark 相对 master：`chunk_kda_scaled_dot_kkt` 1024 / 4096 token 3.01× / 2.94×（64 / 256 token 走通用实现），`grouped_gemm` m ≥ 1024 的四个形状 1.25–1.45×（m = 128 走通用实现）；见 `W7900D_AMD_optimization.md`「算力型三个：#428（2026-11-26）」。
 
 ## 1bb7755 → 5c2ed0f：新增 18 个
 
@@ -425,7 +425,7 @@ W7900D 上 2026-11-18 摸底：单测 18 个全部通过（FP8 / MXFP8 / FP4 / A
 
 ### 状态
 
-W7900D 上 2026-11-18 摸底：单测 17 个全部通过；大多已接近拷贝速度，`per_tensor_quant_mla_fp8`、`mla_kv_pack_quantize_fp8` 最大形状为拷贝的 1.38 / 1.36 倍（前者要读两遍输入），`triton_sparse_mla_fwd` 23.5 TFLOPs、`absorbed_bmm_concat_cast_q_fp8` 18–45 TFLOPs；17 个的官方 benchmark 都因 dict 输入在官方 harness 里跑不起来。详见 `W7900D_AMD_optimization.md`「新算子摸底：39 个（2026-11-18）」。RTX 4090 / R9700 未测。11-19：`mla_kv_pack_quantize_fp8` 已做 rdna3 版，11-20 提为 #416（当天合入；16 个头、512 个 token 起 1.16–1.19×，其余持平）；`triton_sparse_mla_fwd` 试了三种做法都没有收益，放弃。见「FP8 GEMM 与三个小项（2026-11-19）」。11-26：`absorbed_bmm_concat_cast_q_fp8` 已做 rdna3 版，在 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（在审）里：官方 (1024, 16) 2.18×（冷缓存；输入在缓存里时持平），其余 6 个官方形状走通用实现；见 `W7900D_AMD_optimization.md`「算力型三个：#428（2026-11-26）」。
+W7900D 上 2026-11-18 摸底：单测 17 个全部通过；大多已接近拷贝速度，`per_tensor_quant_mla_fp8`、`mla_kv_pack_quantize_fp8` 最大形状为拷贝的 1.38 / 1.36 倍（前者要读两遍输入），`triton_sparse_mla_fwd` 23.5 TFLOPs、`absorbed_bmm_concat_cast_q_fp8` 18–45 TFLOPs；17 个的官方 benchmark 都因 dict 输入在官方 harness 里跑不起来。详见 `W7900D_AMD_optimization.md`「新算子摸底：39 个（2026-11-18）」。RTX 4090 / R9700 未测。11-19：`mla_kv_pack_quantize_fp8` 已做 rdna3 版，11-20 提为 #416（当天合入；16 个头、512 个 token 起 1.16–1.19×，其余持平）；`triton_sparse_mla_fwd` 试了三种做法都没有收益，放弃。见「FP8 GEMM 与三个小项（2026-11-19）」。11-26：`absorbed_bmm_concat_cast_q_fp8` 已做 rdna3 版，在 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 合入）里：官方 (1024, 16) 2.18×（冷缓存；输入在缓存里时持平），其余 6 个官方形状走通用实现；见 `W7900D_AMD_optimization.md`「算力型三个：#428（2026-11-26）」。
 
 ## 567d379 → b85b585：新增 15 个（#395）
 
@@ -502,6 +502,27 @@ W7900D 上 2026-11-20 摸底：单测 15 个全部通过（123 个用例）；8 
 ### 状态
 
 W7900D 上 2026-11-23 摸底：单测 17 个全部通过（169 个用例）；10 个接近拷贝，`timestep_embedding` 只有小形状，`gemma4_fused_routing`、`grouped_gemma_rmsnorm`、`silu_mul_dynamic_tensorwise_quant`、`top_k_renorm` 边缘（离拷贝最多差 4–10 µs）；`dsv3_router_gemm`（拷贝的 1.25–4.83 倍，1–4 个 token 时 AMD 版只用 1 个 warp）和 `fused_recurrent_kda`（3.4–5.2 倍）有空间。这两个算子的官方 benchmark 因 dict 输入跑不起来。详见 `W7900D_AMD_optimization.md`「新算子摸底：batch13 的 17 个（2026-11-23）」。RTX 4090 / R9700 未测。11-25：这 2 个已做 rdna3 版，合成 [#425](https://github.com/flagos-ai/FlagGems-sglang/pull/425)（11-25 合入），官方形状上相对 master / 通用实现：`dsv3_router_gemm` 1.00–3.28×（1–4 个 token 1.89–3.28×），`fused_recurrent_kda` 1.00–1.24×（开 L2 norm 1.07–1.32×，输出与通用实现逐位相同）；见「batch13：`dsv3_router_gemm` 与 `fused_recurrent_kda`：#425（2026-11-25）」。
+
+## 2667764 → 738aced：新增 1 个（#430）
+
+### 提交范围
+
+终点是 [738aced](https://github.com/flagos-ai/FlagGems-sglang/commit/738aceddf89ad4fe419f51669c09e79f31f443cb)（2026-11-30，Merge pull request #430）。其间还合入了 #425、#428（只加 rdna3 文件）、#426（gfx1201 的 GDN：新增 rdna4 后端，改了通用的 `chunk_gated_delta_rule_fwd`）和 #429（单测、benchmark 的随机数改用 `create_generator`）。全部改动见 [2667764...738aced](https://github.com/flagos-ai/FlagGems-sglang/compare/2667764...738aced)。
+
+### 来源
+
+- [#430](https://github.com/flagos-ai/FlagGems-sglang/pull/430)（11-30 合入）一次带了通用 Triton 实现、参考实现、单测和 benchmark，以及 Hygon、Ascend 两家的厂商版本。
+- 没有 AMD 版本，在 W7900D 上走通用实现。
+
+### 算子列表
+
+| 算子 | 说明 | PR |
+|---|---|---|
+| `kpool_assemble_softmax_rotate_write_cache` | 每行取 4 个 token（来自历史环形缓冲区或当前 chunk）按 softmax 加权池化，做 128 点 Hadamard 变换后量化成 int8，连同 fp32 尺度写进分页索引缓存（GLM-5.3 的索引缓存） | #430 |
+
+### 状态
+
+W7900D 上 2026-11-30 摸底：单测通过，新版官方 harness 能跑（基准就是通用实现）。每次 1 个 kernel；≤ 512 行 10.1–15.7 µs，已到启动下限；1024–8192 行为拷贝的 1.22–1.49 倍，两个多请求带尾部的布局 1.76–2.36 倍（22–35 µs）；背靠背调用每次 70–81 µs，其中 52 µs 是 Triton 启动这个多参数 kernel 的开销。GPU 侧最多每次省 10–20 µs，W7900D 上跑的 Qwen3.6 用不到，不做。详见 `W7900D_AMD_optimization.md`「上游跟进：#426 回归与 #430 摸底（2026-11-30）」。RTX 4090 / R9700 未测。
 
 ## W7900D 摸底
 

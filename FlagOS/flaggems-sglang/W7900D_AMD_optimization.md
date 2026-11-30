@@ -264,7 +264,7 @@ rocprof 这条路走不通：这台机器上 GL2C（L2）计数器全部返回 0
 
 **不建议投入**：74 个已接近拷贝速度的，30 个只有小形状的。后者要靠合并 kernel、去掉主机同步和 HIP graph，不是单个 kernel 的事。batch10 新合入的 16 个算子摸底后也大多落在这一档，见「batch10 摸底（2026-11-10）」。
 
-**当前优先顺序（2026-11-26）**：
+**当前优先顺序（2026-11-30）**：
 
 1. **已完成**：#331 已合入；SGLang 实测较慢的 4 个 rdna3 算子（#371）、第三批（#390）、第四批有收益的 6 个（#391）都已于 11-17 合入（见「SGLang 实测较慢的 rdna3 算子（2026-11-13）」「收尾第三轮分批：#390 与 #391（2026-11-17）」）；decode 带 stride 的 `q` 加 GDN decode（#393）、rdna3 版 `fused_moe`（#394）已于 11-18 合入（见「SGLang 路径：#393 与 #394（2026-11-18）」）。
 2. **第三轮分批已收尾**：第四批其余 9 个和补测的 `silu_and_mul_masked` 摸底后已接近拷贝速度或收益太小，不做；第一批的 2 个遗留等上游定单测口径。
@@ -273,8 +273,9 @@ rocprof 这条路走不通：这台机器上 GL2C（L2）计数器全部返回 0
 5. **新算子摸底已完成（2026-11-18）**：第四段剩下的 4 个、batch11 的 18 个和 batch12 的 17 个，单测全部通过（FP8 类也能运行），大多已接近拷贝速度，见「新算子摸底：39 个（2026-11-18）」。其中有空间的 5 个已做完（11-19）：FP8 GEMM 两个为 [#415](https://github.com/flagos-ai/FlagGems-sglang/pull/415)，`awq_gemm` 加 `mla_kv_pack_quantize_fp8` 为 [#416](https://github.com/flagos-ai/FlagGems-sglang/pull/416)（11-20 合入）；`triton_sparse_mla_fwd` 试了三种做法都没有收益，放弃。见「FP8 GEMM 与三个小项（2026-11-19）」。
 6. **新算子摸底（2026-11-20）**：上游 master 11-19 前移到 `b85b585`（#395），新增的 15 个 Qwen3.8 算子（HC / QSA / PLE 系列）单测全部通过；`qsa_sparse_paged_attention`（拷贝的 5.4–25 倍）和 `qwen4_qsa_topk`（PyTorch 回退，每次 19 个 kernel）空间最大，另有 4 个大形状上为拷贝的 2–6.6 倍，见「新算子摸底：15 个（2026-11-20）」。这 6 个已做 rdna3 版，合成 [#421](https://github.com/flagos-ai/FlagGems-sglang/pull/421)（11-23 提交，11-24 合入），见「Qwen3.8 新算子：#421（2026-11-23）」。
 7. **batch13 摸底与 #425（2026-11-23 至 11-25）**：上游 master 11-21 前移到 `2667764`（batch13，#418），新增的 17 个算子单测全部通过；11 个接近拷贝或只有小形状，4 个边缘（离拷贝最多差 4–10 µs，不做），`dsv3_router_gemm`、`fused_recurrent_kda` 有空间，见「新算子摸底：batch13 的 17 个（2026-11-23）」。这 2 个已做 rdna3 版，合成 [#425](https://github.com/flagos-ai/FlagGems-sglang/pull/425)（11-25 提交并合入），见「batch13：`dsv3_router_gemm` 与 `fused_recurrent_kda`：#425（2026-11-25）」。
-8. **算力型三个与 #428（2026-11-25 至 11-26）**：复看了 9 个算力型算子，`chunk_kda_scaled_dot_kkt`、`grouped_gemm`、`absorbed_bmm_concat_cast_q_fp8` 有空间，做了 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 提交，在审）；官方形状上分别 3.01× / 2.94×（1024 / 4096 token）、1.25–1.45×（m ≥ 1024）、2.18×（(1024, 16)），其余官方形状走通用实现。见「算力型三个：#428（2026-11-26）」。
-9. **下一步**：待定。
+8. **算力型三个与 #428（2026-11-25 至 11-26）**：复看了 9 个算力型算子，`chunk_kda_scaled_dot_kkt`、`grouped_gemm`、`absorbed_bmm_concat_cast_q_fp8` 有空间，做了 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 提交并合入）；官方形状上分别 3.01× / 2.94×（1024 / 4096 token）、1.25–1.45×（m ≥ 1024）、2.18×（(1024, 16)），其余官方形状走通用实现。见「算力型三个：#428（2026-11-26）」。
+9. **上游跟进（2026-11-30）**：上游 master 到 `738aced`（13 个提交）。#426 改了 W7900 走的通用 `chunk_gated_delta_rule_fwd`，回归检查无变化（输出逐位相同、耗时 1.00×）；#430 新增的 `kpool_assemble_softmax_rotate_write_cache` 摸底后不做（GPU 侧最多每次省 10–20 µs，Qwen3.6 用不到）；暂存 fork 的 SGLang 正确性修复与 #426 冲突，提交前要 rebase。见「上游跟进：#426 回归与 #430 摸底（2026-11-30）」。
+10. **下一步**：待定；候选是端到端 profile（量化已合入 PR 的实际收益）、正确性修复 rebase、插件侧 GemmaRMSNorm PR。
 
 ### 待办总览（2026-11-13，11-17 更新第一组，11-18 更新第三组）
 
@@ -295,11 +296,12 @@ rocprof 这条路走不通：这台机器上 GL2C（L2）计数器全部返回 0
 - 第六段（batch11，`5c2ed0f`）18 个和 batch12（#392）17 个：11-18 摸底，单测全部通过；FP8 GEMM `w8a8_block_fp8_matmul`、`triton_scaled_mm` 有约 4 倍 / 2 倍空间，`mla_kv_pack_quantize_fp8`、`triton_sparse_mla_fwd`、`awq_gemm` 有一些空间；另发现 33 个官方 benchmark 因 dict 输入跑不起来。见「新算子摸底：39 个（2026-11-18）」。11-19 做完：FP8 GEMM 1.00–5.16× / 1.00–2.82×，`awq_gemm` fp32 1.00–1.78×、fp16 / bf16 最多 33×，`mla_kv_pack_quantize_fp8` 最多 1.19×，#415、#416 已于 11-20 合入；`triton_sparse_mla_fwd` 放弃。见「FP8 GEMM 与三个小项（2026-11-19）」。
 - 上游 `b85b585`（#395，11-19）新增的 15 个（HC / QSA / PLE 系列）：11-20 摸底，单测全部通过，8 个接近拷贝或只有小形状、1 个边缘、6 个有空间（`qsa_sparse_paged_attention`、`qwen4_qsa_topk` 最大），见「新算子摸底：15 个（2026-11-20）」。11-23 这 6 个已做完，官方 benchmark 1.4–15.3×（HC 两个从 1024 行起），提为 #421（11-24 合入），见「Qwen3.8 新算子：#421（2026-11-23）」。
 - 上游 `2667764`（batch13，#418，11-21）新增的 17 个：11-23 摸底，单测全部通过，11 个接近拷贝或只有小形状、4 个边缘、2 个有空间（`dsv3_router_gemm`、`fused_recurrent_kda`），见「新算子摸底：batch13 的 17 个（2026-11-23）」。这 2 个已做完：官方形状上 `dsv3_router_gemm` 1.00–3.28×、`fused_recurrent_kda` 1.00–1.24×（开 L2 norm 1.07–1.32×），提为 #425（11-25 合入），见「batch13：`dsv3_router_gemm` 与 `fused_recurrent_kda`：#425（2026-11-25）」。
+- 上游 `738aced`（#430，11-30 合入）新增的 `kpool_assemble_softmax_rotate_write_cache`：11-30 摸底，单测通过，官方 harness 能跑；≤ 512 行在启动下限，1024–8192 行为拷贝的 1.22–1.49 倍，两个多请求带尾部的布局 1.76–2.36 倍；不做。见「上游跟进：#426 回归与 #430 摸底（2026-11-30）」。
 - RTX 4090、R9700 上，最初 56 个之后新增的算子都没测。
 
 **三、SGLang 测试中暴露出来的**
 
-- 正确性 / 接口 4 个：已修好、暂存 fork 分支、等讨论（见「SGLang 接入正确性」）。
+- 正确性 / 接口 4 个：已修好、暂存 fork 分支、等讨论（见「SGLang 接入正确性」）。11-30 起与上游冲突：#426 改了 `chunk_gated_delta_rule_fwd` 及其单测，提交前要 rebase（见「上游跟进：#426 回归与 #430 摸底（2026-11-30）」）。
 - 比 SGLang 慢的 6 个（问题清单第 7 节）：`extend_attention`、`silu_and_mul`、`fused_moe_gemm`、`tiny_n_gemm` 已在 #371 解决；`fused_moe`（通用整合版，M≥8 时 0.16–0.94×）已做 rdna3 版（#394，2026-11-18）；剩 `decode_grouped_attention`（0.92–0.99×，受 fp32 输出的 API 限制）。
 - 持平但值得摸底：`fused_recurrent_gated_delta_rule_packed_decode`（GDN decode 递推，0.91–1.06×，27B bs=32 占 6.3%）：摸底后只改了启动规则，已随 #393 提交（大 batch 已到带宽上限）。`fused_gdn_gating`、`fla_layernorm_gated` 持平且已接近拷贝，不做。
 - 接口不匹配 7 项（问题清单第 6 节，要改 API 或在插件里适配）：`decode_attention` / `decode_grouped_attention`（返回 fp32，缺 logit_cap、sinks、fp8 KV scale）、`extend_attention`（无 sm_scale，只支持标准因果）、`causal_conv1d_fn` / `causal_conv1d_update`（缺状态缓存参数）、`fused_rmsnorm`（不是 Gemma 的 `x·(1+w)`，可改用 `gemma_fused_add_rmsnorm`）、`fused_moe_gemm`（要调用两次再拼装）、`silu_and_mul`（没有原地版本）、`log_scaling_tau`（0.5.11 没有调用点）。其中 decode 两个算子在 q 不连续时会退回按整个 KV 池循环的通用 kernel，在 SGLang 的大 KV 池上很慢，这一条可以不改 API、让 rdna3 kernel 直接支持带 stride 的 q：已在 #393 修复（通用实现有同样的问题，暂不处理）。
@@ -407,6 +409,8 @@ rocprof 这条路走不通：这台机器上 GL2C（L2）计数器全部返回 0
 | 中 | `fused_qkvzba_split_reshape_cat` | 只有 Qwen3-Next 交错排布，缺 Qwen3.5/3.6 连续排布；比例 2/3/4 均与交错逐位相同、与连续不同 | `repro_fused_qkvzba_split_reshape_cat.py` |
 
 另有接口不匹配（decode/extend/conv1d/silu_and_mul 等签名与 SGLang 调用点不一致）和若干「比现有实现慢」项，见同一清单第 6–7 节，不列入本轮正确性优先修复，但接插件时需要适配层。
+
+修复状态（2026-11-30）：上面 4 项的修复在 fork 的 `fix/sglang-integration-batch1`（基于 `5c2ed0f`），还没提；上游 #426 之后 `chunk_gated_delta_rule_fwd` 及其单测冲突，见「上游跟进：#426 回归与 #430 摸底（2026-11-30）」。
 
 **进展（2026-11-11，暂停）**：四项都已修好，代码暂存在 fork 分支 `WhatGhost:fix/sglang-integration-batch1`（`6ed7e26`，基于 `5c2ed0f`，14 个文件），**没有开 PR**。
 
@@ -722,7 +726,7 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 
 #425 之后复看了 9 个算力型算子：batch10 摸底时归为算力型的 8 个（`chunk_kda_scaled_dot_kkt`、`grouped_gemm`、`kda_prologue`、`kda_gate_chunk_cumsum`、`step_a_q`、`step_a_v`、`step_b_q`、`step_b_v`），加上 `absorbed_bmm_concat_cast_q_fp8`。口径：官方 benchmark 的输入，冷（`do_bench`）/ 热（背靠背）耗时、同字节拷贝耗时，以及按参考实现算的 FLOPs 占 bf16 矩阵峰值（按 106 TFLOPs）的比例。`kda_prologue`、`kda_gate_chunk_cumsum` 耗时 ÷ 拷贝 0.82–1.09，`step_*` 四个 0.96–1.48，这次不做；`chunk_kda_scaled_dot_kkt` 大形状是拷贝的 3.7–4.4 倍、只到矩阵峰值的 2%，`grouped_gemm` m ≥ 1024 时为峰值的 7–29%，`absorbed_bmm_concat_cast_q_fp8` 的 (1024, 16) 冷 129 µs、热 51 µs，这 3 个有空间。
 
-这 3 个做了 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 提交，一个提交、基于上游 `010bd92`（#425 合入后），CI 的代码风格和 CLA 通过，在审），只在 `_amd/rdna3/ops/` 下加 3 个新文件。3 个都没有 AMD 版本，master 在 gfx1100 上跑通用实现。kkt 和 `grouped_gemm` 的官方 benchmark 能跑，用官方 harness（comprehensive、kernel 模式），`ARCH=none`（即通用实现）与 PR 交替 3 轮取中位数；`absorbed_bmm_concat_cast_q_fp8` 是 dict 输入、harness 跑不了，用官方形状和输入、`do_bench`，同一进程内交替 3 轮取中位数（kernel 模式用的也是 `do_bench`，冷缓存）。
+这 3 个做了 rdna3 版，合成 [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428)（11-26 提交，当天合入，一个提交、基于上游 `010bd92`（#425 合入后）），只在 `_amd/rdna3/ops/` 下加 3 个新文件。3 个都没有 AMD 版本，master 在 gfx1100 上跑通用实现。kkt 和 `grouped_gemm` 的官方 benchmark 能跑，用官方 harness（comprehensive、kernel 模式），`ARCH=none`（即通用实现）与 PR 交替 3 轮取中位数；`absorbed_bmm_concat_cast_q_fp8` 是 dict 输入、harness 跑不了，用官方形状和输入、`do_bench`，同一进程内交替 3 轮取中位数（kernel 模式用的也是 `do_bench`，冷缓存）。
 
 | 算子 | 病因 | 改法 | 结果（相对 master / 通用实现） | 正确性 |
 |---|---|---|---|---|
@@ -751,6 +755,28 @@ SGLang 一侧：`ltx2_split_rotary`、`embedding_lora_a`、`apply_token_bitmask`
 - **操作失误**：一次在官方 harness 运行期间分四次编辑了 `grouped_gemm.py`（去掉恒为 True 的 `N_FAST` 参数），生成的 kernel 不变、那一轮正常通过；以后改文件前先确认没有任务在读这个目录。
 
 数据和脚本在 `perf_batch7/compute/`：算力型摸底（`c_survey.py`、`c_survey.json` / `.log`、`c_survey2.log`）；kkt 的检查、计时和寄存器（`kkt_check.py`、`kkt_check_final_out.txt`、`kkt_time.py`、`kkt_warps.py`、`kkt_var_*.py`（逐项去掉一个改动的变体）、`kkt_regs.py`、`kkt_regs_out.txt`）；`grouped_gemm` 的检查（`gg_check.py`，`gg_check_out.txt` 到 `gg_check5_out.txt` 是各轮输出）、扫描和规则（`gg_sweep.py`、`gg_order.py`、`gg_grid.py`、`gg_grid_*.json` / `_out.txt`、`gg_rule.py`、`gg_rule_search.py`、`gg_per32.py`、`gg_per32_*.txt`）；absorbed 的扫描、窗口和检查（`ab_sweep.py`、`ab_window.py`、`ab_overhead.py`、`ab_check2.py` 及输出）；不溢出配置的筛选（`prune_regs.py`、`.json`、`.log`）；最终计时（`final_b14.py`、`final_kkt2_out.txt`、`final_gg5_out.txt`、`final_ab4_out.txt`）；官方 harness 脚本（`b14_harness.sh`、`b14_final4.sh`、`parse_bench.py`）和日志（`official_logs/round1/` 是 kkt 和 `grouped_gemm` 第一次的 3 轮，`round2/` 是 `grouped_gemm` 改用 16 行 tile 后，`round3/` 是最终规则）；PR 描述 `pr_body_b14.md`；rdna3 源码 `src/`（与 #428 相同）。
+
+### 上游跟进：#426 回归与 #430 摸底（2026-11-30）
+
+上游 master 从 `010bd92` 到 `738aced`（11-30）合入 13 个提交，和 W7900 有关的：#428（上一节，11-26 合入）；[#426](https://github.com/flagos-ai/FlagGems-sglang/pull/426)（gfx1201 的 GDN 长 prefill：`_amd` 的 `ARCH_MAP` 加 `gfx1201 → rdna4`，新增 rdna4 后端，并改了通用的 `chunk_gated_delta_rule_fwd`）；[#430](https://github.com/flagos-ai/FlagGems-sglang/pull/430)（新增 `kpool_assemble_softmax_rotate_write_cache`，只有通用、Hygon、Ascend 版本）；#429（单测和 benchmark 的随机数改用 `create_generator`）。`git fetch` 仍然超时，工作树用 GitHub API 下载 `738aced` 源码包建立。
+
+**#426：W7900 上无回归。** 通用实现改名为 `_chunk_gated_delta_rule_fwd`，加了只有传 `prepare_qk_factors` 时才走的 Q/K 归一化系数路径（kernel 里 `FACTOR_NORM` 默认关闭）；公开的 `chunk_gated_delta_rule_fwd` 包一层、不传这个参数。rdna3 没有这个算子，W7900 上仍走通用实现。改动前（`2667764`）后（`738aced`）对比：
+
+- 官方 5 个形状和 6 个变体（关 l2norm、初始状态加最终状态、变长 3 条序列带状态、变长不带状态、fp16、K = V = 64），输出和最终状态 11/11 逐位相同。
+- 官方形状冷 / 热耗时都是 1.00×：246.6 → 246.4、789.1 → 788.5、1495.9 → 1494.5、1494.2 → 1494.6、6362.2 → 6344.6 µs。
+- 单测（连同下面的新算子）42 passed，2 skipped（gfx1201 专用用例）。
+
+**#430：`kpool_assemble_softmax_rotate_write_cache` 摸底，不做。** 每行把 4 个 token 按 softmax 加权池化（位置偏置加在 score 上），做 128 点归一化 Hadamard 变换，量化成 int8（尺度可取 2 的幂），连同 fp32 尺度写进分页索引缓存，供 GLM-5.3 的索引缓存用。
+
+- 单测通过；新版官方 harness 能跑（dict 输入由 `single_input_builder` 处理），它的基准就是通用实现，W7900 上加速比恒为 1。
+- 按老口径（`do_bench` 冷启动 ÷ 搬运同样字节数的拷贝），每次 1 个 kernel：≤ 512 行 10.1–15.7 µs、比值 1.14–1.39，已到启动下限（空 kernel 约 9 µs）；1024 / 4096 / 8192 行（bf16）17.8 / 35.6 / 58.2 µs、比值 1.49 / 1.36 / 1.22；两个多请求带尾部的布局（96×8、192×8）22–35 µs、比值 1.76–2.36。
+- 写入的缓存在 66 个用例（22 个形状 × 3 种 score 精度）中有 24 个与参考实现差 1–15 个字节，单测通过。
+- 背靠背连续调用不论形状每次 70–81 µs：Triton 启动这个 17 个参数加 9 个 constexpr 的 kernel 占 52 µs，没传 `write_mask` 时每次新分配占位张量 4.5 µs，`contiguous` / `view` 2.8 µs，调用日志检查 2.1 µs。
+- 不做的原因：按吸收算子的办法（constexpr 元组加 `.run(warmup=False)`），CPU 侧能压到 15 µs 左右，但官方 benchmark 测的是 kernel 时间，看不到；GPU 侧最多每次省 10–20 µs；W7900 上跑的 Qwen3.6 用不到这个算子。
+
+**SGLang 正确性修复需要 rebase。** fork 的 `fix/sglang-integration-batch1`（4 个算子，基于 `5c2ed0f`）打到 `738aced` 上，14 个文件中 12 个能干净应用。冲突的是 `chunk_gated_delta_rule_fwd.py`（上游自 `5c2ed0f` 改了 59 行，即 #426 的系数路径）和它的单测（54 行：`create_generator`，加一个 gfx1201 用例）。rdna4 后端直接从通用模块导入 `_chunk_gated_delta_rule_fwd` 并传 `prepare_qk_factors`，rebase 时要保留这个接口和 kernel 的 `FACTOR_NORM` 路径；这里只能在 gfx1100 上验证，gfx1201 测不了。
+
+数据和脚本在 `perf_batch7/upstream_1130/`：GDN 回归（`gdn_reg.py`、`gdn_reg_out.txt`）；新算子摸底（`kp_survey.py`、`kp_survey_out.txt`）和主机侧拆分（`kp_host.py`、`kp_host_out.txt`）；单测与官方 harness 输出（`m738_ut_out.txt`、`kp_harness_out.txt`，运行脚本 `m738_run.sh`）；正确性修复的 `git apply --check` 结果（`sglang_fix_apply_check.txt`）。
 
 ## 怎么判断
 

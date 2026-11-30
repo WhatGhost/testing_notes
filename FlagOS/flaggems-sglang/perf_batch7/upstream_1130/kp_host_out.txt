@@ -1,0 +1,5 @@
+whole wrapper                            69.6 us
+call-log check only                       2.1 us
+torch.empty((1,), bool)                   4.5 us
+4 x .contiguous() + 2 x view              2.8 us
+kernel[grid](...) launch alone           52.3 us
