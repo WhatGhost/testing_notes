@@ -7,7 +7,7 @@
 - W7900D 上哪些算子有空间、做了什么、提了哪些 PR。
 - 做优化和提 PR 的流程，以及踩过的坑。
 
-W7900D 的完整过程记录在同目录的 `W7900D_AMD_optimization.md`。第一轮全量测试的做法和结果见 `W7900D_testing.md`、`W7900D_report.md`，三张卡（RTX 4090、W7900D、R9700）的对比见 `GPU_comparison.md`。
+W7900D 的完整过程记录在同目录的 [W7900D_AMD_optimization.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_AMD_optimization.md)。第一轮全量测试的做法和结果见 [W7900D_testing.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_testing.md)、[W7900D_report.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_report.md)，三张卡（RTX 4090、W7900D、R9700）的对比见 [GPU_comparison.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/GPU_comparison.md)。这些文档都在公开仓库 [WhatGhost/testing_notes](https://github.com/WhatGhost/testing_notes) 里，可以直接在线看。
 
 ## 0. 协作约定
 
@@ -64,6 +64,8 @@ pip install pytest pre-commit black==24.8.0 flake8==7.1.0 isort==5.12.0
 
 ### 1.3 拉代码、安装
 
+上游仓库是 [flagos-ai/FlagGems-sglang](https://github.com/flagos-ai/FlagGems-sglang)（默认分支 `master`），安装说明见它的 [README_cn.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/README_cn.md)。
+
 ```bash
 git clone https://github.com/flagos-ai/FlagGems-sglang.git
 cd FlagGems-sglang
@@ -71,7 +73,7 @@ pip install -U "scikit-build-core>=0.11" pybind11 ninja cmake
 pip install -e .   # README 写的是 pip install .，开发时用 -e 更方便
 ```
 
-- **pytest 用的是哪份源码**：`pytest.ini` 里有 `pythonpath = src`。在哪个检出目录的根下跑 pytest，用的就是那个目录的源码，即使环境里装的是另一份。
+- **pytest 用的是哪份源码**：[`pytest.ini`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/pytest.ini) 里有 `pythonpath = src`。在哪个检出目录的根下跑 pytest，用的就是那个目录的源码，即使环境里装的是另一份。
 - **自己写的脚本**：要把 `<检出目录>` 和 `<检出目录>/src` 放到 `sys.path` 最前面。
 - **工作树**：每个 PR 用一个独立的工作树，基于最新的上游 master，只放一个提交。
 - **git 走不通时**：W7900D 上 `git fetch` 走 HTTPS 会 TLS 超时。
@@ -89,10 +91,10 @@ pip install -e .   # README 写的是 pip install .，开发时用 -e 更方便
 
 在架构层放一个同名文件，并在 `__all__` 里导出同名函数，就会覆盖下面两层，不用改任何 `__init__.py`。
 
-**架构怎么识别**：由 `_<vendor>/__init__.py` 里的 `ARCH_MAP` 决定。AMD 按 gcnArchName 精确匹配，目前是 `gfx1100 → rdna3`、`gfx1201 → rdna4`。
+**架构怎么识别**：由 `_<vendor>/__init__.py` 里的 `ARCH_MAP` 决定。AMD 按 gcnArchName 精确匹配，目前是 `gfx1100 → rdna3`、`gfx1201 → rdna4`，见 [`_amd/__init__.py`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/_amd/__init__.py)。分派逻辑在 [`runtime/backend/__init__.py`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/__init__.py) 和 [`runtime/op_registrar.py`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/op_registrar.py)。
 
-- 新硬件不在表里时，要先加一项，并建好 `<arch>/__init__.py`、`<arch>/ops/__init__.py`，之后才能放架构算子。可以参考 rdna4 是怎么加进来的（上游 #426）。
-- 厂商整体接入见 `src/flaggems_sglang/runtime/backend/README.md`，单个算子的贡献流程见 `docs/CONTRIBUTING.md`。
+- 新硬件不在表里时，要先加一项，并建好 `<arch>/__init__.py`、`<arch>/ops/__init__.py`，之后才能放架构算子。可以参考 [rdna4 目录](https://github.com/flagos-ai/FlagGems-sglang/tree/master/src/flaggems_sglang/runtime/backend/_amd/rdna4)是怎么加进来的（上游 [#426](https://github.com/flagos-ai/FlagGems-sglang/pull/426)）。
+- 厂商整体接入见 [backend/README.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/README.md)，单个算子的贡献流程见 [docs/CONTRIBUTING.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/docs/CONTRIBUTING.md)。
 
 **对照组**：环境变量 `ARCH` 可以覆盖自动识别。设成一个表里没有的值（我们用 `ARCH=none`），就会关掉架构层，只用通用和厂商实现。
 
@@ -163,7 +165,7 @@ done
 - **稳定性**：性能要跑两遍，同一个点两遍相差超过 5% 的再跑第三遍。
 - **加速比的基准**：官方 benchmark 的加速比是相对仓库自带的 PyTorch 参考实现，不是 SGLang 线上用的 kernel。参考实现带 Python 循环或 `.item()` 的算子，加速比会被大幅放大（W7900D 上有 21 个这样的算子）。判断优化空间要用 2.2 的口径。
 - **dict 输入**：老版 harness 跑不了 `_input_fn` 产出 dict 的 benchmark，会把 dict 当成键来遍历。新版测试框架（`BenchmarkCasePlan`、`single_input_builder`）已经能处理。仍然跑不起来的，就用它的形状和输入自己写 `do_bench` 脚本。
-- **列出形状**：`--list-cases` 可以列出全部形状，见 `docs/benchmark_case_api.md`。
+- **列出形状**：`--list-cases` 可以列出全部形状，见 [docs/benchmark_case_api.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/docs/benchmark_case_api.md)。
 
 ### 2.2 摸底口径：离上限还有多远
 
@@ -219,7 +221,7 @@ W7900D 上判断值不值得优化，用的是下面这些指标，它们比官�
 
 ### 3.2 提交的 PR
 
-一共 19 个，全部已合入。收益是官方 benchmark 相对当时 master 的数字，详细数据见 `W7900D_AMD_optimization.md` 里对应的章节。
+一共 19 个，全部已合入（[全部列表](https://github.com/flagos-ai/FlagGems-sglang/pulls?q=is%3Apr+author%3AWhatGhost)）。收益是官方 benchmark 相对当时 master 的数字，详细数据见 [W7900D_AMD_optimization.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_AMD_optimization.md) 里对应的章节；每个 PR 的描述里也有方法和表格。
 
 | PR | 合入 | 内容 | 代表性收益 |
 |---|---|---|---|
@@ -243,7 +245,7 @@ W7900D 上判断值不值得优化，用的是下面这些指标，它们比官�
 | [#425](https://github.com/flagos-ai/FlagGems-sglang/pull/425) | 11-25 | `dsv3_router_gemm`、`fused_recurrent_kda` | 1.00–3.28×；1.00–1.24×（开 L2 norm 1.07–1.32×，结果逐位一致） |
 | [#428](https://github.com/flagos-ai/FlagGems-sglang/pull/428) | 11-26 | `chunk_kda_scaled_dot_kkt`、`grouped_gemm`、`absorbed_bmm_concat_cast_q_fp8` | 3.01× / 2.94×、1.25–1.45×、2.18× |
 
-上游 rdna3 目录现在有 49 个算子，外加 1 个辅助模块 `_decode_splitkv`。每个文件的文档字符串都写了病因和改法，可以直接读源码。
+上游 [rdna3 目录](https://github.com/flagos-ai/FlagGems-sglang/tree/master/src/flaggems_sglang/runtime/backend/_amd/rdna3/ops)现在有 49 个算子，外加 1 个辅助模块 `_decode_splitkv`。每个文件的文档字符串都写了病因和改法，可以直接读源码。
 
 ### 3.3 摸底后没做的
 
@@ -265,11 +267,11 @@ W7900D 上判断值不值得优化，用的是下面这些指标，它们比官�
   - `fused_recurrent_kda` 的预处理，约省 10%。
   - 吸收算子在 4096–12288 行这一段，主要受启动开销限制。
   - `decode_grouped_attention` 中等 batch 的 split-KV 配置。
-- **接入 SGLang 的问题**（要向插件仓库 sglang-plugin-FL 提 PR，不改算子库）：
+- **接入 SGLang 的问题**（要向插件仓库 [sglang-plugin-FL](https://github.com/flagos-ai/sglang-plugin-FL) 提 PR，不改算子库）：
   - GemmaRMSNorm 在 AMD 上回退到 PyTorch，每次约 11 个小 kernel，占 decode 计算时间的 6.5–11.4%、prefill 的 12.2–15.8%。
   - MoE 没有走算子库，所以 #394 的 `fused_moe` 实际没用上。
   - `topk_softmax` 首次调用失败后回退到 PyTorch。
-- **4 个 SGLang 接入的正确性修复**：`chunk_gated_delta_rule_fwd`、`moe_align_block_size`、`fused_gate_sigmoid_mul_add`、`fused_qkvzba_split_reshape_cat`。修复在 fork 的 `fix/sglang-integration-batch1` 分支上，等和 FlagOS 讨论放在哪里。上游 #426 之后，`chunk_gated_delta_rule_fwd` 有冲突，需要 rebase。
+- **4 个 SGLang 接入的正确性修复**：`chunk_gated_delta_rule_fwd`、`moe_align_block_size`、`fused_gate_sigmoid_mul_add`、`fused_qkvzba_split_reshape_cat`。修复在 fork 的 [`fix/sglang-integration-batch1`](https://github.com/WhatGhost/FlagGems-sglang/tree/fix/sglang-integration-batch1) 分支上，等和 FlagOS 讨论放在哪里，问题说明见 [sglang_correctness_fixes_batch1.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/sglang_correctness_fixes_batch1.md)。上游 #426 之后，`chunk_gated_delta_rule_fwd` 有冲突，需要 rebase。
 
 ## 4. 在新硬件上做优化的流程
 
@@ -320,7 +322,7 @@ W7900D 上判断值不值得优化，用的是下面这些指标，它们比官�
 **新硬件上要先验证的：**
 
 1. **矩阵指令里累加可能有精度问题**：RDNA3 的 WMMA 往 fp32 累加器里加数时会截断。`acc = tl.dot(a, b, acc)` 的误差明显偏大，改成每个 K 块单独 `tl.dot`，再用 `tl.fma(tl.dot(a, b), ones, acc)` 加上去就好了。新硬件上先测一下这两种写法的误差。
-2. **fp32 矩阵乘**：没有 fp32 矩阵单元时，fp32 的 `tl.dot` 会变成 FMA 循环，很慢。可以把 fp32 拆成 fp16 的高位和低位，做 3 次乘法，精度约 22 位，速度接近矩阵单元。例子见 `chunk_kda_scaled_dot_kkt`。
+2. **fp32 矩阵乘**：没有 fp32 矩阵单元时，fp32 的 `tl.dot` 会变成 FMA 循环，很慢。可以把 fp32 拆成 fp16 的高位和低位，做 3 次乘法，精度约 22 位，速度接近矩阵单元。例子见 rdna3 的 [`chunk_kda_scaled_dot_kkt.py`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/_amd/rdna3/ops/chunk_kda_scaled_dot_kkt.py)，fp32 累加的写法见同目录的 [`grouped_gemm.py`](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/_amd/rdna3/ops/grouped_gemm.py)。
 3. **窄写回**：AMD 上按 WMMA 的布局写回时，每条 lane 只写 2 字节。用 `tl.split` / `tl.join` 绕一圈，就能变成 16 字节的写。
 4. **编译器相关的正确性陷阱**：
    - `v_dot2_bf16_bf16` 跳过中间舍入（`residual_gate_add`）。
@@ -342,14 +344,17 @@ W7900D 上判断值不值得优化，用的是下面这些指标，它们比官�
 
 ## 6. 参考
 
-- **同目录**：
-  - `W7900D_AMD_optimization.md`：W7900D 的全部过程、各 PR 的病因和改法、摸底结论、判断口径。
-  - `W7900D_testing.md`、`W7900D_report.md`：第一轮全量测试的方法、环境、结果。
-  - `GPU_comparison.md`：RTX 4090、W7900D、R9700 三卡对比。
-  - `RDNA34_AMD_optimization.md`：W7900D 和 R9700 合并的优化空间分析，如果新硬件是 R9700（gfx1201），先看这份。
-  - `sglang_correctness_fixes_batch1.md`：接入 SGLang 时的 4 个正确性问题和修复。
-- **上游仓库**：
-  - `src/flaggems_sglang/runtime/backend/README.md`：厂商接入。
-  - `docs/CONTRIBUTING.md`：贡献流程。
-  - `docs/benchmark_case_api.md`：benchmark 形状的列出和重放。
-  - `src/flaggems_sglang/runtime/backend/_amd/rdna3/ops/`：W7900D 的全部实现，可作参考。
+- **同目录**（[testing_notes/FlagOS/flaggems-sglang](https://github.com/WhatGhost/testing_notes/tree/main/FlagOS/flaggems-sglang)）：
+  - [W7900D_AMD_optimization.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_AMD_optimization.md)：W7900D 的全部过程、各 PR 的病因和改法、摸底结论、判断口径。
+  - [W7900D_testing.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_testing.md)、[W7900D_report.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/W7900D_report.md)：第一轮全量测试的方法、环境、结果。
+  - [R9700_testing.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/R9700_testing.md)、[R9700_report.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/R9700_report.md)、[RTX4090_testing.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/RTX4090_testing.md)、[RTX4090_report.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/RTX4090_report.md)：同一轮测试在另外两张卡上的方法和结果。
+  - [GPU_comparison.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/GPU_comparison.md)：RTX 4090、W7900D、R9700 三卡对比。
+  - [RDNA34_AMD_optimization.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/RDNA34_AMD_optimization.md)：W7900D 和 R9700 合并的优化空间分析，如果新硬件是 R9700（gfx1201），先看这份。
+  - [sglang_correctness_fixes_batch1.md](https://github.com/WhatGhost/testing_notes/blob/main/FlagOS/flaggems-sglang/sglang_correctness_fixes_batch1.md)：接入 SGLang 时的 4 个正确性问题和修复。
+- **上游仓库**（[flagos-ai/FlagGems-sglang](https://github.com/flagos-ai/FlagGems-sglang)）：
+  - [backend/README.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/src/flaggems_sglang/runtime/backend/README.md)：厂商接入。
+  - [docs/CONTRIBUTING.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/docs/CONTRIBUTING.md)：贡献流程。
+  - [docs/benchmark_case_api.md](https://github.com/flagos-ai/FlagGems-sglang/blob/master/docs/benchmark_case_api.md)：benchmark 形状的列出和重放。
+  - [`_amd/rdna3/ops/`](https://github.com/flagos-ai/FlagGems-sglang/tree/master/src/flaggems_sglang/runtime/backend/_amd/rdna3/ops)：W7900D 的全部实现，可作参考。
+  - lint 配置：[.pre-commit-config.yaml](https://github.com/flagos-ai/FlagGems-sglang/blob/master/.pre-commit-config.yaml)、[pyproject.toml](https://github.com/flagos-ai/FlagGems-sglang/blob/master/pyproject.toml)（black 行宽 79），CI 定义在 [.github/workflows/basic-ci.yml](https://github.com/flagos-ai/FlagGems-sglang/blob/master/.github/workflows/basic-ci.yml)。
+- **插件仓库**：[flagos-ai/sglang-plugin-FL](https://github.com/flagos-ai/sglang-plugin-FL)，SGLang 通过它调用算子库。
