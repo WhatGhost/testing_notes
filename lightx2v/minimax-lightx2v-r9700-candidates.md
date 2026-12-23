@@ -1,6 +1,6 @@
 # MiniMax-H3（LightX2V）在 R9700 上的下一轮加速候选
 
-记录于 2026-12-17，汇总截至 12-16 的原始候选、补测和独立复核。本文记录的是**待验证的方向**。已完成的改动和正式结果见[优化记录](minimax-lightx2v-r9700-optimizations.md)。
+记录于 2026-12-17，汇总截至 12-16 的原始候选、补测和独立复核。本文记录的是**待验证的方向**，其中第 1 项已在 2026-12-23 完成。已完成的改动和正式结果见[优化记录](minimax-lightx2v-r9700-optimizations.md)。
 
 ## 对照和估算方法
 
@@ -11,7 +11,9 @@
 
 ## 验证顺序
 
-### 1. DiT 的 CK FP8 注意力（优先，改代码，输出会变）
+### 1. DiT 的 CK FP8 注意力（已完成，改代码，输出会变）
+
+**结果（2026-12-23）**：已实现为可选的注意力后端，提交了 [LightX2V #1872](https://github.com/ModelTC/LightX2V/pull/1872)，等待合入。同卡对照的端到端降幅是 A 17.7%、B 20.6%、E 14.8%、F 16.7%，比下面的推算略高。50 层全部用 FP8 通过了人工盲评，所以没有再单独评最后一层保留 BF16 的方案。正式结果见[优化记录](minimax-lightx2v-r9700-optimizations.md)的 #1872 一节，下面是立项时的记录。
 
 沿用 [LightX2V #1798](https://github.com/ModelTC/LightX2V/pull/1798) 的 head-major 布局。将 Q/K/V 按张量量化为 E4M3，同时写入按 head 连续的存储，用 aiter 的 `flash_attn_varlen_fp8_pertensor_func` 输出 BF16。量化前可按 head、通道沿序列对 K 去均值。仅在显式启用时替换长序列 DiT 自注意力，保留 BF16 回退，不改变 VAE 和短文本路径。
 
