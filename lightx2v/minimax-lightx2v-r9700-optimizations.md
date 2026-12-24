@@ -2,7 +2,7 @@
 
 > 机器：AMD Radeon AI PRO R9700（gfx1201，32 GB），单卡；ROCm 7.2.4、torch 2.10.0、Triton 3.6.0、amd-aiter 0.1.21。
 > 场景：MiniMax-H3 文生音视频（t2av），P2 规格 768×1344、124 帧（约 5 秒）。
-> 最后更新：2026-12-23。
+> 最后更新：2026-12-24。
 
 ## TL;DR
 
@@ -10,22 +10,24 @@
 
 | 组 | 配置（DiT 权重，步数） | baseline | 现在 | 变化 | RTX 5090 | R9700 / 5090（baseline → 现在） |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | BF16，29 步 | 1207.3 s | 869.1 s | −28.0% | 412.3 s | 2.93× → 2.11× |
-| B | FP8（`fp8-triton`），29 步 | 1115.4 s | 718.3 s | −35.6% | 298.1 s | 3.74× → 2.41× |
-| E | BF16，4 步 LoRA | 214.2 s | 149.5 s | −30.2% | 80.7 s | 2.65× → 1.85× |
-| F | FP8（`fp8-triton`），4 步 LoRA | 200.6 s | 128.7 s | −35.8% | 50.8 s | 3.95× → 2.53× |
+| A | BF16，29 步 | 1207.3 s | 858.0 s | −28.9% | 412.3 s | 2.93× → 2.08× |
+| B | FP8（`fp8-triton`），29 步 | 1115.4 s | 708.3 s | −36.5% | 298.1 s | 3.74× → 2.38× |
+| E | BF16，4 步 LoRA | 214.2 s | 145.3 s | −32.2% | 80.7 s | 2.65× → 1.80× |
+| F | FP8（`fp8-triton`），4 步 LoRA | 200.6 s | 125.0 s | −37.7% | 50.8 s | 3.95× → 2.46× |
 
-- **现在**：LightX2V main `cba81791`（2026-12-18，下面六个 PR 都已合入）加上两个还没合入的 PR：[#1860](https://github.com/ModelTC/LightX2V/pull/1860)（修视频 VAE 的崩溃）和 [#1872](https://github.com/ModelTC/LightX2V/pull/1872)（DiT 注意力改用 FP8），再加两项 VAE 配置（`vae_cpu_offload: false`、`vae_use_compile: true`，见"两项 VAE 配置"一节），12-20 至 12-21 测。
-- **FP8 注意力要手动开启（`attn_type: aiter_attn_fp8`），输出会变**：40 对视频的人工盲评里，它和 BF16 注意力每一项都同分。不开它时是 A 1055.8 s、B 904.4 s、E 175.5 s、F 154.5 s，R9700 / 5090 是 2.56×、3.03×、2.17×、3.04×。
-- **baseline**：LightX2V `e8ddf40`（2026-11-10，和 5090 测试是同一个版本），已经包含只改配置的那一轮优化（RMSNorm 用 `one-pass`，RoPE 用 `minimax_h3_triton_rope`），11-24 测，注意力是 BF16。它和"现在"之间隔了 96 个 commit（含下面六个 PR），所以"变化"里也包含上游自己的改动。每个 PR 自己的收益见后面各节，都是在同一个 main 版本上和不加它对比得到的。
+- **现在**：LightX2V main `40f0ea7c`（2026-12-22，下面六个 PR 都已合入）加上四个还没合入的 PR：[#1860](https://github.com/ModelTC/LightX2V/pull/1860)（修视频 VAE 的崩溃）、[#1872](https://github.com/ModelTC/LightX2V/pull/1872)（DiT 注意力改用 FP8）、[#1879](https://github.com/ModelTC/LightX2V/pull/1879)（RMSNorm 改分块）和 [#1880](https://github.com/ModelTC/LightX2V/pull/1880)（单卡也能成批解码 VAE）。配置上再加两项 VAE 配置（`vae_cpu_offload: false`、`vae_use_compile: true`，见"两项 VAE 配置"一节）、`vae_decode_tile_batch_size: 28` 和编码多线程。12-23 测。
+- **FP8 注意力要手动开启（`attn_type: aiter_attn_fp8`），输出会变**：40 对视频的人工盲评里，它和 BF16 注意力每一项都同分。不开它时，12-20 至 12-21 那一版是 A 1055.8 s、B 904.4 s、E 175.5 s、F 154.5 s，R9700 / 5090 是 2.56×、3.03×、2.17×、3.04×。
+- **上面的成绩不含新提示词长度的首次编译**：有些 kernel 按序列长度编译，换一个没用过的提示词长度，第一条要多等。E 组实测，原来多 8–10 s，加上 #1879 后只多约 1 s。
+- **baseline**：LightX2V `e8ddf40`（2026-11-10，和 5090 测试是同一个版本），已经包含只改配置的那一轮优化（RMSNorm 用 `one-pass`，RoPE 用 `minimax_h3_triton_rope`），11-24 测，注意力是 BF16。它和"现在"之间隔了 106 个 commit（含下面六个 PR），所以"变化"里也包含上游自己的改动。每个 PR 自己的收益见后面各节，都是在同一个 main 版本上和不加它对比得到的。
 - **5090**：来自 5090 测试报告，版本 `e8ddf40`，没有重测。
   - 5090 的注意力是 `sage_attn2`（INT8/FP8 量化，有损）。所以"现在"两边都是量化注意力，而 baseline 是 R9700 的 BF16 注意力对 5090 的量化注意力。
-  - 5090 的 B 用 `fp8-sgl`；F 用 FP16 累加的 FP8 加 FP8 VAE（新序列长度的第一条约 57.5 s）。5090 还有一个更快的 29 步配置 H3（FP8 的做法和 F 相同），是 247.5 s，R9700 的 B 和它比是 2.90×。
+  - 5090 的 B 用 `fp8-sgl`；F 用 FP16 累加的 FP8 加 FP8 VAE（新序列长度的第一条约 57.5 s）。5090 还有一个更快的 29 步配置 H3（FP8 的做法和 F 相同），是 247.5 s，R9700 的 B 和它比是 2.86×。
   - 5090 测试时没开那两项 VAE 配置，也没有换到新版 main，更新后应该也会快一些（没测），所以"现在"这一列的倍数没有完全对齐。
 - **测法**：扣除 KFD 驱逐时间，去掉受干扰的请求，取中位数。
   - baseline 和 5090：用例 01、08、19 各 3 次，先预热 1 次。
-  - 现在：10 条用例各 1 次，先预热 1 次，和 baseline 不是同一张 R9700。只取用例 01、08、19 时，四组的中位数相差不到 0.1%。
-- **更早的几版**（注意力都是 BF16，代码都基于 main `196db6b7`）：
+  - 现在：E、F 用例 01、08、19 各 1 次，A、B 只测用例 01 一次，都先预热 1 次，和 baseline 不是同一张 R9700。
+- **更早的几版**（第一条用 FP8 注意力；后三条用 BF16 注意力，代码都基于 main `196db6b7`）：
+  - 加 #1860 和 #1872，还没有 #1879 和 #1880（main `cba81791`，12-20 至 12-21 测，10 条用例）：A 869.1 s、B 718.3 s、E 149.5 s、F 128.7 s，R9700 / 5090 是 2.11×、2.41×、1.85×、2.53×。
   - 六个 PR 加两项 VAE 配置（12-15 至 12-16 测）：A 1061.0 s、B 915.6 s、E 176.8 s、F 156.4 s，R9700 / 5090 是 2.57×、3.07×、2.19×、3.08×。
   - 只打六个 PR（12-07 至 12-08 测）：A 1070.1 s、B 926.0 s、E 185.5 s、F 165.1 s，R9700 / 5090 是 2.60×、3.11×、2.30×、3.25×。其中 A 只有 2 条有效样本：另外 7 条 KFD 驱逐超过 5%，按规则算受干扰，但当时卡上没有别的进程，扣除驱逐后都在 1067–1072 s，和这 2 条一致。
   - 只打前五个 PR（12-01 至 12-02 测）：A 1180.3 s、B 1035.7 s、E 200.4 s、F 181.1 s；加上 #1798 后又快了 7%–11%（两次不是同一时段测的）。
@@ -116,7 +118,7 @@ B 上，去掉 FP32 临时张量后，新序列长度的第一条请求不再显
 
 ### #1776：视频 VAE 允许用 `aiter_attn`
 
-**改了什么**：MiniMax-H3 视频 VAE 按 tile 做注意力，原来只能选 `torch_sdpa` 等几种。在 ROCm 上默认的 `torch_sdpa` 比较慢，本 PR 让视频 VAE 可以用 aiter 的 CK FMHA（`aiter_attn`），并让 `aiter_attn` 支持不带 `cu_seqlens` 的 4-D 输入。用法是在配置里设 `"vae_attn_type": "aiter_attn"`。合入的版本在 R9700 上会崩，要等 #1860 合入才能用，见"两个待合入的 PR"一节。
+**改了什么**：MiniMax-H3 视频 VAE 按 tile 做注意力，原来只能选 `torch_sdpa` 等几种。在 ROCm 上默认的 `torch_sdpa` 比较慢，本 PR 让视频 VAE 可以用 aiter 的 CK FMHA（`aiter_attn`），并让 `aiter_attn` 支持不带 `cu_seqlens` 的 4-D 输入。用法是在配置里设 `"vae_attn_type": "aiter_attn"`。合入的版本在 R9700 上会崩，要等 #1860 合入才能用，见"四个待合入的 PR"一节。
 
 **单算子**：VAE 的注意力快 2.0–2.2 倍。
 
@@ -189,14 +191,16 @@ VAE 解码阶段快 1.9–2.9 s。收益是固定的几秒，所以在 29 步的
 - 5090 上这两项同样能开（5090 的测试也是权重搬进搬出、不 compile），所以 TL;DR 里的 R9700 / 5090 倍数没有完全对齐。
 - E、F 的对照和实验 12-15 在 HIP 4 上紧挨着测完，对照比 12-07 至 12-08 只打六个 PR 时慢 1.4–1.9 s；A、B 只测了实验组，对照是 12-07 至 12-08 只打六个 PR 时的结果（同一张卡，不是同一时段）。E 的实验组有 1 条、F 的对照组有 3 条 KFD 驱逐超过 5%，按规则去掉。
 
-## 两个待合入的 PR
+## 四个待合入的 PR
 
 | PR | 改了什么 | 影响的组 | 端到端收益（同一个 main 版本上，和不加它比） |
 | --- | --- | --- | --- |
 | [#1860](https://github.com/ModelTC/LightX2V/pull/1860) | RDNA4 上视频 VAE 的 4-D 注意力改走 varlen | A、B、E、F | 修好 main 在 R9700 上解码视频的崩溃，不提速 |
 | [#1872](https://github.com/ModelTC/LightX2V/pull/1872) | DiT 注意力可以改用 FP8（输出会变） | A、B、E、F | A −17.7%，B −20.6%，E −14.8%，F −16.7% |
+| [#1879](https://github.com/ModelTC/LightX2V/pull/1879) | RDNA4 上 one-pass RMSNorm 每次少处理几行，不再溢出寄存器 | A、B、E、F | E −1.1%，新长度的第一条 −5.1%；输出逐位一致 |
+| [#1880](https://github.com/ModelTC/LightX2V/pull/1880) | `vae_decode_tile_batch_size` 在单卡上也生效 | A、B、E、F | 每条省 0.9–2.5 s |
 
-#1860 在 2026-12-22、#1872 在 2026-12-23 提交，都在等 review。
+#1860 在 2026-12-22、#1872 在 2026-12-23、#1879 和 #1880 在 2026-12-24 提交，都在等 review。
 
 ### #1860：RDNA4 上视频 VAE 的 4-D 注意力改走 varlen
 
@@ -249,6 +253,48 @@ VAE 解码阶段快 1.9–2.9 s。收益是固定的几秒，所以在 29 步的
 
 **没测的**：gfx1200、DPCache、编译后的 DiT、其他分辨率和时长。
 
+### #1879：RMSNorm 改分块
+
+**改了什么**：`one-pass` RMSNorm 的 Triton kernel 每个 program 最多处理 16 行。H3 的行宽是 5376，16 行放不进一个 wave 能用的 256 个向量寄存器，编译器把 853 个溢出到内存，所以跑得慢，编译也慢。它又按序列长度编译，每换一个新长度就要重新编译一次。本 PR 在 gfx1200/gfx1201 上限制每个 program 最多处理 8192 个元素，H3 的宽行就变成每次 1 行，不再溢出。宽度不超过 512 的行（例如 Q/K 的 128）和其他平台不变。
+
+**单算子**（37869 行，行宽 5376）：一次调用从 5.25 ms 降到 1.56 ms，快 3.4 倍。没编译过的长度，首次调用从 9.2 s 降到 0.11 s。H3 的输出逐位一致；少数其他宽度（如 5378）有十几个值会差最后一位，相对 FP64 的误差不变。
+
+**端到端**（E 组，BF16 注意力，main `40f0ea7c` + #1860）：
+
+| 提示词长度 | 不加 PR | 加 #1879 | 变化 |
+| --- | --- | --- | --- |
+| 已编译过（2 条用例） | 174.3 s | 172.3 s | −1.9 s（−1.1%） |
+| 新长度的第一条（各 1 条，两条提示词差几个词） | 182.6 s | 173.3 s | −9.3 s（−5.1%） |
+
+### #1880：单卡也能成批解码视频 VAE
+
+**改了什么**：`vae_decode_tile_batch_size` 决定视频 VAE 一次解几个 tile。它原来只在多卡并行解码时才会读取，单卡设了也没用，而且没有提示。本 PR 在加载 VAE 时就应用它，默认值仍是 1。P2 用默认 tile 大小时，每个时间窗口有 28 个 tile，设成 28 就一次解完整个窗口。用 FP8 量化的视频 VAE（`fp8-sgl`、`fp8-f16-accum`、`fp8-f32-accum`）一次只能解 1 个，设大了会在加载时报错。
+
+**只测解码**（视频 VAE 常驻 GPU，`vae_use_compile: true`）：
+
+| 每次解码的 tile 数 | 1 | 7 | 28 |
+| --- | --- | --- | --- |
+| 耗时 | 24.6 s | 22.8 s | 22.4 s |
+| 显存分配峰值 | 8.0 GiB | 8.0 GiB | 9.2 GiB |
+
+**端到端**（E 组，BF16 注意力，两张卡各 3 条用例）：VAE 阶段从 24.9 s 降到 23.1 s，每条省 1.6–2.1 s；整条请求省 0.9–2.5 s（5 对，另 1 对的基线受干扰，去掉）。DiT 输出和音频逐位一致，画面转成 8 位后最多差 2 个色阶。整条请求的显存分配峰值不变。双卡并行解码实跑过，改动前后输出逐位一致。
+
+### #1879、#1880 和编码多线程一起的效果
+
+编码多线程是在 `video_codec_options` 里加 `"thread_type": "frame"`，不用改代码。新版 main 边解码边编码，请求只等最后收尾，所以每条只省 0.06–0.08 s，文件小 2%–4%。
+
+三项一起，开 FP8 注意力，main `40f0ea7c` + #1860 + #1872，同一张卡上交替测（E、F 各 3 条用例，A、B 各 1 条）：
+
+| 组 | 不加 | 三项一起 | 变化 | 每步去噪 |
+| --- | --- | --- | --- | --- |
+| A | 865.7 s | 858.0 s | −7.6 s（−0.9%） | 28.95 → 28.74 s |
+| B | 717.5 s | 708.3 s | −9.2 s（−1.3%） | 23.84 → 23.57 s |
+| E | 148.2 s | 145.3 s | −2.9 s（−1.9%） | 30.41 → 30.14 s |
+| F | 127.8 s | 125.0 s | −2.8 s（−2.2%） | 25.31 → 25.05 s |
+
+- latent 和音频逐位一致，画面转成 8 位后最多差 1 个色阶，所以没有重新盲评。
+- 开 FP8 注意力后，#1879 每步省 0.22–0.27 s，比按单算子推算的 0.4 s 少，原因没查。
+
 ## 测试方法
 
 - **端到端对比**：
@@ -258,22 +304,25 @@ VAE 解码阶段快 1.9–2.9 s。收益是固定的几秒，所以在 29 步的
   - F 组：除了加 #1775 的那一轮，用例 08、19 几乎都显存不足（每轮 9 条只成功 3–4 条），所以 F 的对比只用用例 01（每个版本 3 条）。
   - #1771：不打它跑不完，所以用同一棵代码树、把音频激活改走 PyTorch 模块作为对照。
 - **#1798 和只打六个 PR 的结果**（12-07 至 12-08）：每组连续跑三个版本：不加 PR（main `196db6b7` + #1771）、加 #1798、main + 六个 PR（VAE 也用 `aiter_attn`）。测法同上；E、F、B 三组和六个 PR 的四组都在同一张卡（HIP 4）上测。
-- **#1872 和 TL;DR 的"现在"**（12-20 至 12-21）：代码树是 main `cba81791` + #1860 + #1872，配置在 `Lv_*` 的基础上只改注意力。四组都在 HIP 5 上测，10 条用例（01、05、06、07、08、15、17、18、19、20）、种子 42。每组只起一个进程，两种注意力各预热 1 次，然后每条用例各跑 1 次，先后顺序逐条交换。受干扰的用例两边一起重测，最后 40 对都有效。每条请求都核对了实际走 FP8 的注意力次数（29 步 1450 次，4 步 200 次）。
+- **TL;DR 的"现在"、#1879 和 #1880**（12-23）：代码树是 main `40f0ea7c` + #1860 + #1872 + #1879 + #1880，都在 HIP 5 上测（#1880 的端到端另有一轮在 HIP 1 上）。每组只起一个进程，在进程内逐项开关，每条用例各跑 1 次，先后顺序逐条交换。#1880 提交前又加了参数检查，对没量化的 VAE 不影响解码。
+- **#1872，以及 TL;DR 里 12-20 至 12-21 那一版**：代码树是 main `cba81791` + #1860 + #1872，配置在 `Lv_*` 的基础上只改注意力。四组都在 HIP 5 上测，10 条用例（01、05、06、07、08、15、17、18、19、20）、种子 42。每组只起一个进程，两种注意力各预热 1 次，然后每条用例各跑 1 次，先后顺序逐条交换。受干扰的用例两边一起重测，最后 40 对都有效。每条请求都核对了实际走 FP8 的注意力次数（29 步 1450 次，4 步 200 次）。
   - 测的是 #1872 的第一版。提交的版本改了读取 V 的方式、日志和配置检查；在同一个 main 上复跑 F 组用例 01，两种注意力的输出都和第一版逐位一致。
   - 新版 main 上的重测（12-22）用提交的版本，在 HIP 1 上，测法相同。
 - **两项 VAE 配置，以及 TL;DR 里"六个 PR 加两项 VAE 配置"那一版**（12-15 至 12-16）：代码树是 main `196db6b7` + 六个 PR。E、F 先跑对照（`Lx_*` 配置）、再跑实验（`Lv_*` = `Lx_*` 加两项配置），A、B 只跑实验，都在 HIP 4 上，测法同上。这段时间卡上一直有别人的一个 web 服务占着 800 MiB 显存，进程空闲（CPU 约 1%，显存一直不变）。按"别的进程占显存超过 512 MiB"的规则，所有请求都会被判成受干扰，所以汇总时忽略了这一个进程，其他规则不变。VAE 阶段单测也在 HIP 4 上，同一天测。
 - **测试容器**：12-05 机器重启后测试容器被删了，按原来的镜像（digest 不变）和原来的包版本重建（`tools/rebuild_container_rocm.sh`），重建后跑出的结果和重建前逐位一致。
-- **单算子**：来自各 PR 的描述。前五个在 main `83a424ac` 上，M = 37869（P2 的 DiT 序列长度），3 次预热后 10 次调用的平均；#1798 在 main `196db6b7` 上，2 次预热后 5 次调用的中位数；#1872 在 main `68adcce3` 上，2 次预热后 9 次调用的中位数。
+- **单算子**：来自各 PR 的描述。前五个在 main `83a424ac` 上，M = 37869（P2 的 DiT 序列长度），3 次预热后 10 次调用的平均；#1798 在 main `196db6b7` 上，2 次预热后 5 次调用的中位数；#1872 在 main `68adcce3` 上，2 次预热后 9 次调用的中位数；#1879 在 main `986a70b0` 上，测法和 #1872 相同。
 
 ## 数据位置
 
 都在 R9700 机器的 `/home/yuygao/minimaxh3-lightx2v-test/h3_bench_repro_kit/` 下：
 
-- baseline：`results/s2opt/`；现在：`logs/fp8_attention_main/summary_{A,B,E,F}.json`；六个 PR 加两项 VAE 配置时：`results/lv_exp/`；只打六个 PR 时：`results/lx6_all/`；只打五个 PR 时：`results/lx_all/`。
+- baseline：`results/s2opt/`；现在：`logs/next_round/p2_{A,B,E,F}_fp8_20261223_*/summary.json`（各组取最晚的一份）；12-20 至 12-21 那一版：`logs/fp8_attention_main/summary_{A,B,E,F}.json`；六个 PR 加两项 VAE 配置时：`results/lv_exp/`；只打六个 PR 时：`results/lx6_all/`；只打五个 PR 时：`results/lx_all/`。
 - #1872：端到端 `logs/fp8_attention_main/rotate_*/`，盲评 `logs/fp8_attention_main/h3-blind-23f6bdc6.json`、汇总 `rating_summary.json`；新版 main 重测 `logs/fp8_qkv/p2_F_20261222_162338/`、`logs/fp8_qkv/p2_B_20261222_175003/`；单算子 `logs/fp8_qkv/length_20261223_110340/length.json`、`logs/fp8_qkv/probe_20261222_162106/`；K 减均值的误差 `logs/review_fable2/attn_real_eval.json`。
+- #1879：单算子 `logs/next_round/rmsunit_20261223_180233/`、`logs/next_round/rmssweep_20261223_175556/`，端到端 `logs/next_round/p2_E_bf16_20261223_180529/`。
+- #1880：只测解码 `logs/next_round/verify_20261224_110307/`，端到端 `logs/next_round/p2_E_bf16_20261223_135407/` 和 `logs/next_round/p2_E_bf16_20261223_180529/`，双卡 `logs/next_round/twogpu_*/`；编码多线程 `logs/next_round/mp4_probe.json`。
 - #1860：端到端和新旧代码对比 `logs/fp8_attention_main/trees_E_20261221_094228/`。
 - 每个 PR 的端到端：`results/lp_base/`（不加 PR）、`results/lp_base2/`（F 组的不加 PR）、`results/lp_fix0_torch/`（#1771 的 PyTorch 对照）、`results/lp_pr1/` 到 `results/lp_pr4/`（#1772、#1774、#1775、#1776）。
 - #1798：端到端 `results/lp6_base/`（不加 PR）、`results/lp6_pr5/`（加 #1798）；单算子 `logs/validate/attn_bhsd_probe.json`、`logs/validate/attn_bhsd_apply_check.json`。
 - 两项 VAE 配置：端到端 `results/lv_ctrl/`（对照）、`results/lv_exp/`（实验），配置 `configs/Lv_*.json`，运行脚本 `logs/vaeopt/run_vae_formal.sh`，汇总 `logs/vaeopt/summarize_vae_formal.py`；VAE 阶段单测 `logs/validate/vae_resident_compile_probe.py`，结果 `logs/validate/vae_probe/summary.json`。
 - 各代码树的组成：`logs/prs/latest_*_tree.txt`；运行脚本：`logs/prs/run_latest_all.sh`、`logs/prs/run_latest_per_pr2.sh`、`logs/prs/run_pr5_formal.sh`、`logs/prs/run_pr5_formal_A.sh`。
-- PR 描述：`logs/prs/main/*.md`（英文）和 `*.zh.md`（中文）；#1798 是 `logs/prs/main/pr5_aiter_attn_head_major.*`（含补丁），#1860 是 `fix_aiter_attn_rdna4_varlen.*`，#1872 是 `feat_aiter_attn_fp8.*`。
+- PR 描述：`logs/prs/main/*.md`（英文）和 `*.zh.md`（中文）；#1798 是 `logs/prs/main/pr5_aiter_attn_head_major.*`（含补丁），#1860 是 `fix_aiter_attn_rdna4_varlen.*`，#1872 是 `feat_aiter_attn_fp8.*`，#1879 是 `perf_rmsnorm_tile_rdna4.*`，#1880 是 `feat_h3_vae_tile_batch.*`。

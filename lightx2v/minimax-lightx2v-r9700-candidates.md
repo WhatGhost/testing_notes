@@ -1,6 +1,6 @@
 # MiniMax-H3（LightX2V）在 R9700 上的下一轮加速候选
 
-记录于 2026-12-17，汇总截至 12-16 的原始候选、补测和独立复核。本文记录的是**待验证的方向**，其中第 1 项已在 2026-12-23 完成。已完成的改动和正式结果见[优化记录](minimax-lightx2v-r9700-optimizations.md)。
+记录于 2026-12-17，汇总截至 12-16 的原始候选、补测和独立复核。本文记录的是**待验证的方向**，其中第 1、2、6、9 项已完成（截至 2026-12-24）。已完成的改动和正式结果见[优化记录](minimax-lightx2v-r9700-optimizations.md)。
 
 ## 对照和估算方法
 
@@ -37,7 +37,9 @@
 - **另一条路**：改 CK 的配置。gfx12 上它的 BF16 每组处理 128 条 query，FP8 只有 64 条，可以先试把 FP8 也改成 128 条。需要改 AITER，收益没测。
 - 数据：`logs/hip_sage_1583/` 下的 `op_bench_20261223_134328/`、`variants_bench2_20261223_140654/`、`accuracy_20261223_141800/`、`determinism_20261223_160204/`。
 
-### 2. 宽行 one-pass RMSNorm 分块（小改动）
+### 2. 宽行 one-pass RMSNorm 分块（已完成，小改动）
+
+**结果（2026-12-24）**：已提交 [LightX2V #1879](https://github.com/ModelTC/LightX2V/pull/1879)，等待合入。单次从 5.25 ms 降到 1.56 ms，新序列长度的首次编译从 9.2 s 降到 0.11 s，H3 输出逐位一致。端到端见[优化记录](minimax-lightx2v-r9700-optimizations.md)。下面是立项时的记录。
 
 仅对 norm1/2（行宽 5376）把每个 Triton program 的行数从 16 调到 1、2 或 4，保留 4 warps。单算子 5.663 → 1.550–1.567 ms，所测输入逐位一致，折算约省 0.41 s/步。窄行 Q/K 不全局改成 `torch_native`。另可单独测序列长度改成运行时参数对新形状首次编译的影响。见 `rmsnorm_probe.json`。
 
@@ -52,6 +54,14 @@ FP16 下投影（M=1797、K=8192、N=2048）在当前栈的默认选核只有约
 
 ### 4. DiT 小算子融合（改代码）
 
+**进展（2026-12-23）**：
+- SwiGLU 融合：上游已经做了，R9700 也在用。
+- RMSNorm + AdaLN 融合：上游写好了 kernel，但只给 NVIDIA 开。在 R9700 上实测能直接用，比原来每步省 0.56 s；有了第 2 项之后，只能再多省约 0.2 s，而且输出会变，先不做。
+- 融合 QKV（`use_fused_qkv`）：实测没有提速。
+- 还没做的：Q/K 归一化 + RoPE + 布局写入，以及 SwiGLU 直接量化到 FP8。
+
+下面是立项时的记录。
+
 按单算子原型折算：RMSNorm + AdaLN 调制省 0.57 s/步（**包含第 2 项**），Q/K 归一化 + RoPE + bhsd 写入省 0.47 s/步，SwiGLU 省 0.20 s/步，SwiGLU 直接量化到 FP8 省 0.35 s/步，B/F 的 Q/K/V 共用输入量化省 0.15 s/步。Q/K 约百万分之三的值有舍入差异。
 
 保留 BF16 注意力时，A/E 合计约 1.24 s/步、B 约 1.54 s/步、F 保守按 1.39 s/步。F 的动态 LoRA 还需要量化前的 BF16 输入，不能直接用只写 FP8 的原型。`use_fused_qkv` 可先测，注意它与 `use_fused_qkv_norm_rope` 是两个开关。若改用第 1 项，不再重复计算布局写入收益。见 `smallops_probe.json`、`smallops_proto.py`。
@@ -60,7 +70,9 @@ FP16 下投影（M=1797、K=8192、N=2048）在当前栈的默认选核只有约
 
 保留 29 步调度，选部分步计算主干，其余用历史外推。若预算为 14 次，忽略预测、缓存传输和前后处理，理论降幅约 50%。上游 14 步样例用的是多卡 ref2av 和稀疏注意力，不是本机 t2av 实测。先从更高预算开始，按权重、规格和注意力实现分别校准，测质量曲线。与第 1 项组合时只计实际执行主干的步数。见 LightX2V `configs/minimax_h3/decache/` 及 `lightx2v/models/networks/minimax_h3/infer/feature_caching/dpcache/`。
 
-### 6. VAE tile 批处理（改代码）
+### 6. VAE tile 批处理（已完成，改代码）
+
+**结果（2026-12-24）**：已提交 [LightX2V #1880](https://github.com/ModelTC/LightX2V/pull/1880)，等待合入。每次解 28 块时，只测解码从 24.6 s 降到 22.4 s，整条请求省 0.9–2.5 s。和第 3 项叠加后还能省多少没有测。端到端见[优化记录](minimax-lightx2v-r9700-optimizations.md)。下面是立项时的记录。
 
 保留 256×256 的 tile 尺寸，7 块/28 块一批，真实视频解码分别为 23.55/22.60 s（各两次），同卡另一进程的逐块对照约 25.00 s。28 块与逐块输出 PSNR 85.1 dB，非逐位一致。先完成第 3 项，再为批量形状调优并测增量、尾批和显存。见 `vae_batch_probe.json`。
 
@@ -72,7 +84,9 @@ FP16 下投影（M=1797、K=8192、N=2048）在当前栈的默认选核只有约
 
 同卡用例 01，扣除驱逐后 `separate` → `consumer`：E 176.432 → 174.467 s，F 156.509 → 155.925 s，各一条有效请求，峰值多约 2 GiB。需复测，不能与 SwiGLU 融合重复计。合并权重只考虑非量化的 E；抽样中 BF16 合并误差范数平均达更新范数的 58%，不能仅凭此认定画质损失原因。把 LoRA 上投影拼进 GEMM 的 K 维仍是假设。见 `logs/review_self/run_e_probes.log`、`logs/review_self/run_f_probes.log`、`lora_merge_rounding.json`。
 
-### 9. MP4 编码线程（小改动）
+### 9. MP4 编码线程（已完成，只改配置）
+
+**结果（2026-12-23）**：上游已经支持，在 `video_codec_options` 里加 `"thread_type": "frame"` 即可。新版 main 边解码边编码，请求只等收尾，所以每条只省 0.06–0.08 s。下面是立项时的记录。
 
 PyAV 的 `stream.thread_type = "AUTO"` 在纯视频编码循环初测为 1.60 → 0.77 s（三次中位数，控制台记录，复测脚本 `logs/review_self/encode_probe2.py`）。模型张量不变，码流可能变化；仍需测音频封装、时间戳和并发 CPU 开销。
 
