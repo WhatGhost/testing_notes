@@ -23,6 +23,20 @@
 - **证据边界**：组合树的采样请求因测试钩子在 VAE 阶段报错，只有 DiT profile。`LightX2V-latest-pr5` 上用例 01、seed 42 跑通一条 E，相对旧的同树 BF16 样例，视频/音频 latent 相对 L2 为 0.301/0.097，视频 PSNR 23.57 dB，音频 SI-SNR 约 14 dB。该次没有预热且第 4 步停顿，不能用于归因。需要同树同卡、有预热的速度对照，以及 4 步和 29 步、多提示词、多种子的运动、对白、音画同步与质量检查。
 - 数据：`e2e_base/dit_call2_summary.json`、`attn_probe1_ck_fly.json`、`attn_probe2.json`、`attn_real_eval.json`、`e2e_fp8attn/compare_vs_sm_pr5b.json`、`e2e_fp8attn/step_seconds.json`。原型：`fp8_attn_proto.py`。
 
+### 1.1 自己写 FP8 注意力 kernel（下一个候选，改代码，输出会变）
+
+第 1 项调用的是 AITER 里的 CK 通用 kernel，真实输入上单次 305 ms。[LightX2V #1583](https://github.com/ModelTC/LightX2V/pull/1583) 专门为这张卡手写了 INT8 kernel，单次 226 ms。把它一步步改成 CK 的写法后，耗时回到 302 ms，说明它快在写法，不在 INT8。所以可以按同样的思路，自己写一个 FP8 kernel。
+
+- **关键写法**（括号里是逐步改造时测到的影响）：
+  - 每个工作组处理 256 条 query，CK 的 FP8 配置只有 64 条。更多 query 共用同一批 K/V，少读很多次（省 54 ms）。
+  - softmax 在对数域里直接得到 FP8 概率，不逐个算指数（省 26 ms）。
+  - 16×16 的概率块全是零时，跳过后面的 P·V（约省 2 ms，随数据变化）。
+- **预期**：同样的写法、Q/K 用 FP8 时实测 220 ms，比第 1 项快 85 ms。折算每步省 4.2 s，A/B/E/F 在第 1 项的基础上约再省 14% / 17% / 11% / 13%。这是单算子推算，不是端到端结果。
+- **精度**：14 组真实输入上，误差中位数是第 1 项 3.05%，同样写法的 FP8 2.37%、INT8 1.26%。两种类型速度接近而 INT8 更准，开工前先定用哪种。
+- **注意**：求 K 均值要用确定性的求和，否则同一种子的结果不可复现；短序列（约 3000–4000 个 token 以下）仍用 BF16；#1583 是别人的 PR，先和作者沟通，或者独立实现。
+- **另一条路**：改 CK 的配置。gfx12 上它的 BF16 每组处理 128 条 query，FP8 只有 64 条，可以先试把 FP8 也改成 128 条。需要改 AITER，收益没测。
+- 数据：`logs/hip_sage_1583/` 下的 `op_bench_20261223_134328/`、`variants_bench2_20261223_140654/`、`accuracy_20261223_141800/`、`determinism_20261223_160204/`。
+
 ### 2. 宽行 one-pass RMSNorm 分块（小改动）
 
 仅对 norm1/2（行宽 5376）把每个 Triton program 的行数从 16 调到 1、2 或 4，保留 4 warps。单算子 5.663 → 1.550–1.567 ms，所测输入逐位一致，折算约省 0.41 s/步。窄行 Q/K 不全局改成 `torch_native`。另可单独测序列长度改成运行时参数对新形状首次编译的影响。见 `rmsnorm_probe.json`。
